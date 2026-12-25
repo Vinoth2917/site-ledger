@@ -1390,6 +1390,8 @@ async function saveV2State(userUid,baseInput,localInput,options={}){
       migrationState:'complete',
       profile:next.profile,
       revision:(Number.isSafeInteger(rootData.revision)?rootData.revision:0)+1,
+      transactionCount:next.transactions.length,
+      accountCount:v2AccountDocuments(next).length,
       updatedAt:Date.now(),
       legacyBackupPath:'siteLedgers/'+userUid
     },{merge:true});
