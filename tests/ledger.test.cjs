@@ -376,3 +376,206 @@ test('large Firestore histories no longer depend on a single root document', () 
   assert.equal(app.v2TransactionDocuments(large).length, 2500);
   assert.doesNotThrow(() => app.assertV2DocumentSizes(large));
 });
+
+
+class FakeDocumentSnapshot {
+  constructor(id, value) {
+    this.id = id;
+    this.exists = value !== undefined;
+    this._value = value === undefined ? undefined : JSON.parse(JSON.stringify(value));
+    this.metadata = { fromCache: false };
+  }
+  data() {
+    return this._value === undefined ? undefined : JSON.parse(JSON.stringify(this._value));
+  }
+}
+
+class FakeCollectionSnapshot {
+  constructor(docs) {
+    this.docs = docs;
+    this.metadata = { fromCache: false };
+    this.size = docs.length;
+    this.empty = docs.length === 0;
+  }
+  forEach(callback) {
+    this.docs.forEach(callback);
+  }
+}
+
+class FakeDocumentReference {
+  constructor(database, path) {
+    this.database = database;
+    this.path = path;
+    this.id = path.split('/').pop();
+  }
+  collection(name) {
+    return new FakeCollectionReference(this.database, this.path + '/' + name);
+  }
+  async get() {
+    return new FakeDocumentSnapshot(this.id, this.database.documents.get(this.path));
+  }
+  async set(value, options = {}) {
+    const next = options.merge
+      ? { ...(this.database.documents.get(this.path) || {}), ...JSON.parse(JSON.stringify(value)) }
+      : JSON.parse(JSON.stringify(value));
+    this.database.documents.set(this.path, next);
+  }
+  async delete() {
+    this.database.documents.delete(this.path);
+  }
+}
+
+class FakeCollectionReference {
+  constructor(database, path) {
+    this.database = database;
+    this.path = path;
+  }
+  doc(id) {
+    return new FakeDocumentReference(this.database, this.path + '/' + id);
+  }
+  async get() {
+    const prefix = this.path + '/';
+    const docs = [];
+    for (const [path, value] of this.database.documents.entries()) {
+      if (!path.startsWith(prefix)) continue;
+      const remainder = path.slice(prefix.length);
+      if (!remainder || remainder.includes('/')) continue;
+      docs.push(new FakeDocumentSnapshot(remainder, value));
+    }
+    return new FakeCollectionSnapshot(docs);
+  }
+}
+
+class FakeWriteBatch {
+  constructor(database) {
+    this.database = database;
+    this.operations = [];
+  }
+  set(reference, value) {
+    this.operations.push({ type: 'set', path: reference.path, value: JSON.parse(JSON.stringify(value)) });
+    return this;
+  }
+  delete(reference) {
+    this.operations.push({ type: 'delete', path: reference.path });
+    return this;
+  }
+  async commit() {
+    if (this.database.failNextBatch) {
+      this.database.failNextBatch = false;
+      throw new Error('Simulated batch interruption');
+    }
+    // Apply the batch atomically after all operations have been staged.
+    const next = new Map(this.database.documents);
+    for (const operation of this.operations) {
+      if (operation.type === 'delete') next.delete(operation.path);
+      else next.set(operation.path, operation.value);
+    }
+    this.database.documents = next;
+    this.database.batchCommitCount++;
+    return [];
+  }
+}
+
+class FakeFirestore {
+  constructor() {
+    this.documents = new Map();
+    this.batchCommitCount = 0;
+    this.failNextBatch = false;
+  }
+  collection(name) {
+    return new FakeCollectionReference(this, name);
+  }
+  batch() {
+    return new FakeWriteBatch(this);
+  }
+  seed(path, value) {
+    this.documents.set(path, JSON.parse(JSON.stringify(value)));
+  }
+  read(path) {
+    const value = this.documents.get(path);
+    return value === undefined ? undefined : JSON.parse(JSON.stringify(value));
+  }
+}
+
+function installFakeDatabase(app, database) {
+  app.__fakeDatabase = database;
+  vm.runInContext('db = __fakeDatabase', app);
+}
+
+test('Firestore migration copies, verifies and preserves the original legacy document', async () => {
+  const app = loadApplication();
+  const database = new FakeFirestore();
+  const uid = 'migration_user';
+  const legacy = baseLinkedState();
+  legacy.profile = { name: 'Engineer', business: 'Test Firm', phone: '123', address: 'Test Address' };
+  database.seed('siteLedgers/' + uid, legacy);
+  installFakeDatabase(app, database);
+
+  const migrated = await app.initializeV2Ledger(uid, legacy);
+  const active = await app.readV2State(uid, 'server');
+
+  assert.equal(active.rootData.schemaVersion, 2);
+  assert.equal(active.rootData.migrationState, 'complete');
+  assert.equal(app.ledgerStatesEquivalent(legacy, migrated), true);
+  assert.equal(app.ledgerStatesEquivalent(legacy, active.state), true);
+  assert.equal(app.ledgerStatesEquivalent(legacy, database.read('siteLedgers/' + uid)), true);
+  assert.equal(database.read('siteLedgerV2/' + uid).transactionCount, legacy.transactions.length);
+});
+
+test('an interrupted migration resumes without modifying the legacy backup', async () => {
+  const app = loadApplication();
+  const database = new FakeFirestore();
+  const uid = 'resume_user';
+  const legacy = baseLinkedState();
+  database.seed('siteLedgers/' + uid, legacy);
+  database.failNextBatch = true;
+  installFakeDatabase(app, database);
+
+  await assert.rejects(
+    app.initializeV2Ledger(uid, legacy),
+    /Simulated batch interruption/
+  );
+  assert.equal(database.read('siteLedgerV2/' + uid).migrationState, 'copying');
+  assert.equal(app.ledgerStatesEquivalent(legacy, database.read('siteLedgers/' + uid)), true);
+
+  const resumed = await app.initializeV2Ledger(uid, legacy);
+  const active = await app.readV2State(uid, 'server');
+  assert.equal(active.rootData.migrationState, 'complete');
+  assert.equal(app.ledgerStatesEquivalent(legacy, resumed), true);
+  assert.equal(app.ledgerStatesEquivalent(legacy, active.state), true);
+  assert.equal(app.ledgerStatesEquivalent(legacy, database.read('siteLedgers/' + uid)), true);
+});
+
+test('a large migration is split into bounded Firestore batches and verified', async () => {
+  const app = loadApplication();
+  const database = new FakeFirestore();
+  const uid = 'large_migration_user';
+  const legacy = {
+    accounts: accounts(),
+    profile: { name: '', business: '', phone: '', address: '' },
+    transactions: []
+  };
+  for (let i = 0; i < 405; i++) {
+    legacy.transactions.push(transaction(
+      'large_tx_' + i,
+      'engineer',
+      null,
+      null,
+      i % 2 ? 'Debit' : 'Credit',
+      125.50,
+      'large_group_' + i,
+      false,
+      i + 1
+    ));
+  }
+  database.seed('siteLedgers/' + uid, legacy);
+  installFakeDatabase(app, database);
+
+  const migrated = await app.initializeV2Ledger(uid, legacy);
+  const active = await app.readV2State(uid, 'server');
+  assert.equal(migrated.transactions.length, 405);
+  assert.equal(active.state.transactions.length, 405);
+  assert.equal(app.ledgerStatesEquivalent(legacy, active.state), true);
+  assert.ok(database.batchCommitCount >= 2, '405 transaction documents must require multiple bounded batches');
+  assert.equal(app.ledgerStatesEquivalent(legacy, database.read('siteLedgers/' + uid)), true);
+});
