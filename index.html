@@ -1347,21 +1347,52 @@ async function initializeV2Ledger(userUid,targetInput){
 }
 
 async function saveV2State(userUid,baseInput,localInput,options={}){
-  const remoteResult=await readV2State(userUid,'server');
-  if(!remoteResult || remoteResult.incomplete) throw new Error('The expanded ledger is not active. Finish migration before saving.');
-  const base=normalizeStateShape(baseInput||remoteResult.state);
-  const local=normalizeStateShape(localInput);
-  const next=options.replace?local:mergeWithRemoteForSave(base,local,remoteResult.state);
-  assertV2DocumentSizes(next);
-  await commitV2OperationGroups(userUid,planV2WriteGroups(remoteResult.state,next));
-  await v2RootRef(userUid).set({
-    schemaVersion:2,
-    migrationState:'complete',
-    profile:next.profile,
-    updatedAt:Date.now(),
-    legacyBackupPath:'siteLedgers/'+userUid
-  },{merge:true});
-  return next;
+  // Read the root and both user collections inside one Firestore transaction.
+  // This makes concurrent saves from different devices retry against a fresh
+  // snapshot instead of racing through separate read-then-batch-write steps.
+  return db.runTransaction(async transaction=>{
+    const rootRef=v2RootRef(userUid);
+    const rootSnap=await transaction.get(rootRef);
+    if(!rootSnap.exists || rootSnap.data()?.schemaVersion!==2 || rootSnap.data()?.migrationState!=='complete'){
+      throw new Error('The expanded ledger is not active. Finish migration before saving.');
+    }
+    const [accountSnap,transactionSnap]=await Promise.all([
+      transaction.get(v2AccountsRef(userUid)),
+      transaction.get(v2TransactionsRef(userUid))
+    ]);
+    const rootData=rootSnap.data()||{};
+    const remote=buildV2StateFromDocuments(
+      rootData,
+      accountSnap.docs.map(doc=>({...doc.data(),id:doc.id})),
+      transactionSnap.docs.map(doc=>({...doc.data(),id:doc.id}))
+    );
+    const base=normalizeStateShape(baseInput||remote);
+    const local=normalizeStateShape(localInput);
+    const next=options.replace?local:mergeWithRemoteForSave(base,local,remote);
+    assertV2DocumentSizes(next);
+
+    const operations=planV2WriteGroups(remote,next).flat();
+    // Keep normal saves atomic. A mass delete/restore that would exceed
+    // Firestore's transaction write ceiling must fail without partial writes.
+    if(operations.length+1>450){
+      throw new Error('This change affects more than 449 records and was not saved. Export a backup and perform a controlled maintenance migration instead.');
+    }
+    operations.forEach(op=>{
+      const collectionRef=op.collection==='accounts'?v2AccountsRef(userUid):v2TransactionsRef(userUid);
+      const ref=collectionRef.doc(op.id);
+      if(op.type==='set') transaction.set(ref,op.data);
+      else if(op.type==='delete') transaction.delete(ref);
+    });
+    transaction.set(rootRef,{
+      schemaVersion:2,
+      migrationState:'complete',
+      profile:next.profile,
+      revision:(Number.isSafeInteger(rootData.revision)?rootData.revision:0)+1,
+      updatedAt:Date.now(),
+      legacyBackupPath:'siteLedgers/'+userUid
+    },{merge:true});
+    return next;
+  });
 }
 
 function attachV2Listeners(userUid){
@@ -2158,16 +2189,30 @@ function render(){
   else if(v.kind === 'profile') renderProfile();
   else renderAccountPage(v.section, v.accountId, v.subLedger);
 
+  const mainHost=document.getElementById('mainContent');
+  const sidebarHost=document.getElementById('sidebar');
+  const sheetTabsHost=document.getElementById('sheetTabs');
   if(storageMode === 'legacy'){
+    // Legacy ledgers are read-only until migration. Keep the existing screen
+    // visible for review, but make every control inert except the migration
+    // and backup actions in the notice below.
+    if(sidebarHost) sidebarHost.setAttribute('inert','');
+    if(sheetTabsHost) sheetTabsHost.setAttribute('inert','');
     const notice = `
       <div class="integrity-block no-print" style="max-width:none; margin:0 0 16px; padding:14px 16px;">
         <div class="integrity-title" style="font-size:16px;">Database migration required</div>
-        <p>Your ledger is still stored in the original single-document format. It is readable, but saving is paused until it is copied and verified in expanded storage.</p>
-        <p>The original Firestore document will be kept as a read-only recovery copy. A JSON backup will also be downloaded before migration.</p>
+        <p>Your ledger is displayed read-only. Account changes and entries are paused until backup and migration have been verified.</p>
+        <p>The original Firestore document will be kept as a recovery copy. A JSON backup will also be downloaded before migration.</p>
         <button type="button" onclick="beginLedgerMigration()">Back up &amp; migrate database</button>
         <button type="button" class="ghost" onclick="downloadBackup()">Download JSON backup</button>
       </div>`;
-    document.getElementById('mainContent').insertAdjacentHTML('afterbegin', notice);
+    if(mainHost){
+      const currentPage=mainHost.innerHTML;
+      mainHost.innerHTML='<div id="legacyReadOnlyContent" inert>'+currentPage+'</div>'+notice;
+    }
+  }else{
+    if(sidebarHost) sidebarHost.removeAttribute('inert');
+    if(sheetTabsHost) sheetTabsHost.removeAttribute('inert');
   }
 }
 
