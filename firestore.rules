@@ -1,19 +1,19 @@
 rules_version = '2';
 
 service cloud.firestore {
-  function isOwner(userId) {
-    return request.auth != null && request.auth.uid == userId;
-  }
-
-  function legacyWriteAllowed(userId) {
-    let v2Path = /databases/$(database)/documents/siteLedgerV2/$(userId);
-    // Stop old application versions from changing the source once copying
-    // begins. Keep legacy reads available for verification and recovery.
-    return !exists(v2Path)
-      || !(get(v2Path).data.migrationState in ['copying', 'complete']);
-  }
-
   match /databases/{database}/documents {
+    function isOwner(userId) {
+      return request.auth != null && request.auth.uid == userId;
+    }
+
+    function legacyWriteAllowed(userId) {
+      let v2Path = /databases/$(database)/documents/siteLedgerV2/$(userId);
+      // Stop old application versions from changing the source once copying
+      // begins. Keep legacy reads available for verification and recovery.
+      return !exists(v2Path)
+        || !(get(v2Path).data.migrationState in ['copying', 'complete']);
+    }
+
     match /siteLedgers/{userId} {
       allow read: if isOwner(userId);
       allow write: if isOwner(userId) && legacyWriteAllowed(userId);
