@@ -128,12 +128,12 @@ branch is not deployed.
 5. After the approved pull request is merged into `main`, open the Actions
    tab and confirm "Deploy Site Ledger to GitHub Pages" succeeds.
 6. The expected site URL is:
-   https://vinoth2917.github.io/site-ledger/
+   https://siteledgersupport16-prog.github.io/site-ledger/
 
 The URL is not live until Pages is enabled and the deployment workflow
 completes successfully. Before testing Google Sign-In, open Firebase
 Console -> Authentication -> Settings -> Authorized domains and add:
-vinoth2917.github.io
+siteledgersupport16-prog.github.io
 
 STEP 7 — AUTHORIZE YOUR NEW DOMAIN IN FIREBASE
 ------------------------------------
