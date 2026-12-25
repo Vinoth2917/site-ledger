@@ -412,7 +412,11 @@ class FakeDocumentReference {
     return new FakeCollectionReference(this.database, this.path + '/' + name);
   }
   async get() {
+    if (this.database.onDocumentGet) await this.database.onDocumentGet(this.path);
     return new FakeDocumentSnapshot(this.id, this.database.documents.get(this.path));
+  }
+  onSnapshot() {
+    return () => {};
   }
   async set(value, options = {}) {
     const next = options.merge
@@ -443,6 +447,9 @@ class FakeCollectionReference {
       docs.push(new FakeDocumentSnapshot(remainder, value));
     }
     return new FakeCollectionSnapshot(docs);
+  }
+  onSnapshot() {
+    return () => {};
   }
 }
 
@@ -584,6 +591,65 @@ test('an interrupted migration resumes without modifying the legacy backup', asy
   assert.equal(app.ledgerStatesEquivalent(legacy, resumed), true);
   assert.equal(app.ledgerStatesEquivalent(legacy, active.state), true);
   assert.equal(app.ledgerStatesEquivalent(legacy, database.read('siteLedgers/' + uid)), true);
+});
+
+test('offline pending sync freezes the legacy ledger before reading its migration snapshot', async () => {
+  const app = loadApplication();
+  const database = new FakeFirestore();
+  const uid = 'offline_migration_user';
+  const legacy = baseLinkedState();
+  const local = JSON.parse(JSON.stringify(legacy));
+  local.transactions.push(transaction(
+    'offline_pending_entry', 'engineer', null, null, 'Debit', 2500,
+    'offline_pending_group', false, 9
+  ));
+  database.seed('siteLedgers/' + uid, legacy);
+
+  const storage = new Map();
+  storage.set('siteLedger.pending.v1.' + uid, JSON.stringify({
+    base: legacy,
+    local,
+    mode: 'merge',
+    storageMode: 'legacy',
+    savedAt: 1
+  }));
+  app.localStorage = {
+    getItem(key) { return storage.get(key) ?? null; },
+    setItem(key, value) { storage.set(key, value); },
+    removeItem(key) { storage.delete(key); }
+  };
+  app.render = () => {};
+  app.setSyncStatus = () => {};
+
+  let legacyReads = 0;
+  database.onDocumentGet = async path => {
+    if (path === 'siteLedgers/' + uid) {
+      legacyReads++;
+      assert.equal(
+        database.read('siteLedgerV2/' + uid)?.migrationState,
+        'copying',
+        'legacy writes must be frozen before reading the source snapshot'
+      );
+    }
+  };
+
+  installFakeDatabase(app, database);
+  vm.runInContext('currentUser = { uid: "offline_migration_user" }', app);
+
+  assert.equal(await app.flushOfflinePending(uid), true);
+  assert.equal(legacyReads, 1);
+  assert.equal(database.read('siteLedgerV2/' + uid).migrationState, 'complete');
+  const active = await app.readV2State(uid, 'server');
+  assert.equal(
+    active.state.transactions.some(tx => tx.id === 'offline_pending_entry'),
+    true
+  );
+  assert.equal(
+    app.ledgerStatesEquivalent(legacy, database.read('siteLedgers/' + uid)),
+    true,
+    'the legacy recovery copy must remain unchanged'
+  );
+  assert.equal(storage.has('siteLedger.pending.v1.' + uid), false);
 });
 
 test('a large migration is split into bounded Firestore batches and verified', async () => {
