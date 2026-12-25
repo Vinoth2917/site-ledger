@@ -1474,6 +1474,17 @@ async function flushOfflinePending(userUid){
         ? await saveV2State(userUid,v2.state,local,{replace:true})
         : await saveV2State(userUid,base,local);
     }else{
+      // Freeze the legacy source before reading it. Without this lock, an older
+      // app client could save after the snapshot but before initializeV2Ledger()
+      // marks the root as copying, causing the offline merge to miss that write.
+      const existingRoot=v2?.rootData || {};
+      await v2RootRef(userUid).set({
+        schemaVersion:2,
+        migrationState:'copying',
+        migrationStartedAt:existingRoot.migrationStartedAt || Date.now(),
+        legacyBackupPath:'siteLedgers/'+userUid
+      },{merge:true});
+
       const legacySnap=await db.collection('siteLedgers').doc(userUid).get({source:'server'});
       if(legacySnap.exists){
         const remote=normalizeStateShape(legacySnap.data());
