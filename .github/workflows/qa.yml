@@ -1,0 +1,24 @@
+name: Site Ledger QA
+
+on:
+  push:
+    branches: [main, 'qa/**']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  unit-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Run ledger regression tests
+        run: node --test tests/ledger.test.cjs
