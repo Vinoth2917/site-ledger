@@ -1,0 +1,16 @@
+{
+  "name": "site-ledger-quality-checks",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Local Firestore rules tests and ledger regression checks",
+  "scripts": {
+    "test:ledger": "node --test tests/ledger.test.cjs",
+    "test:firestore-rules": "firebase emulators:exec --only firestore --project demo-site-ledger-rules \"node --test tests/firestore.rules.test.mjs\"",
+    "test": "npm run test:ledger && npm run test:firestore-rules"
+  },
+  "devDependencies": {
+    "@firebase/rules-unit-testing": "6.0.0",
+    "firebase": "13.5.1",
+    "firebase-tools": "16.0.1"
+  }
+}
