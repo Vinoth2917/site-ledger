@@ -54,7 +54,7 @@ that, using the app is just opening the link and signing in.
 
 | File | Purpose |
 |---|---|
-| `Site_Ledger_App.html` | The entire app — this is the file you host |
+| `index.html` | The entire app — this is the file you host |
 | `Firebase_Setup_Guide.txt` | One-time setup steps for login + database |
 | `PROJECT_NOTES.md` | Full technical write-up of how the app works (for future development, by a human or an AI) |
 | `README.md` | This file |
