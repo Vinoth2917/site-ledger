@@ -233,7 +233,7 @@ test('Firestore size guard rejects a document before the hard service limit', ()
   assert.ok(app.assertFirestoreDocumentSize(belowLimit) < 900 * 1024);
   assert.throws(
     () => app.assertFirestoreDocumentSize(aboveLimit),
-    /approaching Firestore/
+    /approaching the 1 MiB limit/
   );
 });
 
@@ -287,9 +287,9 @@ test('linked transaction groups are planned as atomic Firestore write groups', (
   const transactionGroups = groups.filter(group => group.some(op => op.collection === 'transactions'));
   assert.equal(transactionGroups.length, 1);
   assert.equal(transactionGroups[0].length, 4);
-  assert.deepEqual(
-    transactionGroups[0].map(op => op.id).sort(),
-    ['client_1', 'engineer_1', 'primary_1', 'supplier_1']
+  assert.equal(
+    JSON.stringify(transactionGroups[0].map(op => op.id).sort()),
+    JSON.stringify(['client_1', 'engineer_1', 'primary_1', 'supplier_1'])
   );
 });
 
@@ -300,7 +300,10 @@ test('removing a single optional mirror does not schedule deletion of its primar
   next.transactions = next.transactions.filter(tx => tx.id !== 'supplier_1');
   const groups = app.planV2WriteGroups(remote, next);
   const transactionOps = groups.flat().filter(op => op.collection === 'transactions');
-  assert.deepEqual(transactionOps, [{ collection: 'transactions', id: 'supplier_1', type: 'delete' }]);
+  assert.equal(
+    JSON.stringify(transactionOps),
+    JSON.stringify([{ collection: 'transactions', id: 'supplier_1', type: 'delete' }])
+  );
 });
 
 test('new account documents are written before transactions that reference them', () => {
@@ -336,8 +339,14 @@ test('migration writes each linked group in one group and removes stale records'
   const groups = app.planV2MigrationGroups(target, existingAccounts, existingTransactions);
   const staleTxOps = groups.flat().filter(op => op.collection === 'transactions' && op.id === 'stale_tx');
   const staleAccountOps = groups.flat().filter(op => op.collection === 'accounts' && op.id === 'stale_account');
-  assert.deepEqual(staleTxOps, [{ collection: 'transactions', id: 'stale_tx', type: 'delete' }]);
-  assert.deepEqual(staleAccountOps, [{ collection: 'accounts', id: 'stale_account', type: 'delete' }]);
+  assert.equal(
+    JSON.stringify(staleTxOps),
+    JSON.stringify([{ collection: 'transactions', id: 'stale_tx', type: 'delete' }])
+  );
+  assert.equal(
+    JSON.stringify(staleAccountOps),
+    JSON.stringify([{ collection: 'accounts', id: 'stale_account', type: 'delete' }])
+  );
   const migratedGroup = groups.find(group => group.length === 4 && group.every(op => op.collection === 'transactions'));
   assert.ok(migratedGroup, 'all transaction mirrors must be copied in one linked group');
 });
