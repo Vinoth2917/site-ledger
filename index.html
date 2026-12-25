@@ -990,14 +990,14 @@ function assertFirestoreDocumentSize(data){
   return bytes;
 }
 
-function applyLedgerSnapshot(data){
+function applyLedgerSnapshot(data, fromCache=false){
   const normalized = normalizeStateShape(data);
   state = normalized;
   lastSyncedState = cloneState(normalized);
   dataIntegrityBlocked = false;
   dataIntegrityMessage = '';
   loaded = true;
-  setSyncStatus('synced');
+  setSyncStatus(fromCache ? 'offline' : 'synced');
   render();
 }
 
@@ -1146,7 +1146,7 @@ function loadState(){
         render();
         return;
       }
-      applyLedgerSnapshot(snap.data());
+      applyLedgerSnapshot(snap.data(), !!(snap.metadata && snap.metadata.fromCache));
     }catch(e){
       console.error('Load/sync failed', e);
       showIntegrityError(e);
@@ -1209,7 +1209,9 @@ async function flushOfflinePending(userUid){
     return true;
   }catch(e){
     console.error('Pending offline sync failed:', e);
-    if(currentUser && currentUser.uid === userUid) setSyncStatus('offline');
+    if(currentUser && currentUser.uid === userUid){
+      setSyncStatus(e?.code === 'ledger/size-limit' ? 'error' : 'offline');
+    }
     return false;
   }
 }
