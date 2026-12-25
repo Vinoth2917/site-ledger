@@ -74,7 +74,7 @@ The client currently loads the full transaction collection for summaries and cro
 
 The repository also includes a GitHub Pages deployment workflow. After the approved changes are merged to `main`, a push to `main` publishes only `index.html` to GitHub Pages. It does not deploy this QA branch. Before the first deployment, an administrator must open **Settings → Pages → Build and deployment → Source** and choose **GitHub Actions**.
 
-Expected site address for this repository: `https://vinoth2917.github.io/site-ledger/`. This URL is not active until Pages is enabled and a successful deployment completes. Add `vinoth2917.github.io` to Firebase Authentication's authorized domains before Google Sign-In is tested on the hosted site.
+Expected site address for this repository: `https://siteledgersupport16-prog.github.io/site-ledger/`. This URL is not active until Pages is enabled and a successful deployment completes. Add `siteledgersupport16-prog.github.io` to Firebase Authentication's authorized domains before Google Sign-In is tested on the hosted site.
 
 ## Making changes later
 
