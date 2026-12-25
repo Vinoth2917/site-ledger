@@ -123,6 +123,23 @@ STEP 8 — TEST IT
    appear within a second or two.
 
 
+STEP 8A — VALIDATE FIRESTORE SECURITY RULES LOCALLY
+------------------------------------------------------
+Before publishing rules, the repository's GitHub Actions workflow runs
+Firestore Security Rules tests against the local Firebase Emulator Suite.
+These tests verify that an owner can access their own legacy and V2 records,
+while unauthenticated users and other user IDs are denied.
+
+To run these tests on your own computer:
+1. Install Node.js 22 or newer and Java JDK 25 or newer.
+2. In the repository folder, run: npm install
+3. Run: npm test
+4. Confirm both the ledger regression suite and Firestore rules suite pass.
+
+These tests use a demo emulator project and do not access live Firebase data.
+Passing them does not publish the rules to your Firebase project; you still
+must publish the rules in Firebase Console before migrating live data.
+
 STEP 9 — MIGRATE AN EXISTING LEDGER TO EXPANDED STORAGE
 --------------------------------------------------------
 The current app supports both the old single-document format and the new
