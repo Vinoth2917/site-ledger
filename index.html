@@ -1594,22 +1594,35 @@ async function beginLedgerMigration(){
     alert('Synchronize pending changes before migrating. No database changes were made.');
     return;
   }
-  if(!confirm('Site Ledger will download a JSON backup, copy every account and transaction to expanded Firestore storage, and verify the new data. The original siteLedgers document will remain untouched. Continue?')) return;
+  if(!confirm('Site Ledger will freeze legacy writes, download a JSON backup, copy every account and transaction to expanded Firestore storage, and verify the new data. The original siteLedgers document will remain as a read-only recovery copy. Continue?')) return;
 
   try{
     setSyncStatus('connecting');
+
+    // Check first so a completed V2 ledger is never accidentally marked as
+    // copying again. Otherwise freeze the legacy source BEFORE fetching it:
+    // older app versions are denied further writes by firestore.rules.
+    const existingV2=await readV2State(userUid,'server');
+    if(!existingV2 || existingV2.incomplete){
+      await v2RootRef(userUid).set({
+        schemaVersion:2,
+        migrationState:'copying',
+        migrationStartedAt:existingV2?.rootData?.migrationStartedAt || Date.now(),
+        legacyBackupPath:'siteLedgers/'+userUid
+      },{merge:true});
+    }
+
     const legacySnap=await db.collection('siteLedgers').doc(userUid).get({source:'server'});
     if(!legacySnap.exists) throw new Error('The original legacy ledger could not be found on the server.');
     const sourceState=normalizeStateShape(legacySnap.data());
     downloadFile(JSON.stringify(sourceState,null,2),'site_ledger_pre_migration_'+todayStr()+'.json','application/json');
 
-    const v2=await readV2State(userUid,'server');
-    if(v2 && !v2.incomplete){
-      if(!ledgerStatesEquivalent(sourceState,v2.state)){
+    if(existingV2 && !existingV2.incomplete){
+      if(!ledgerStatesEquivalent(sourceState,existingV2.state)){
         throw new Error('A completed expanded ledger already exists but differs from the original backup. Automatic migration stopped to avoid overwriting either copy.');
       }
-      state=cloneState(v2.state);
-      lastSyncedState=cloneState(v2.state);
+      state=cloneState(existingV2.state);
+      lastSyncedState=cloneState(existingV2.state);
       storageMode='v2';
       attachV2Listeners(userUid);
       setSyncStatus('synced');
@@ -1632,7 +1645,7 @@ async function beginLedgerMigration(){
     console.error('Database migration failed:',e);
     storageMode='legacy';
     setSyncStatus('error');
-    alert('Migration did not complete: '+(e?.message||'Unknown error')+'\n\nThe original siteLedgers document has not been deleted or modified. You can retry safely.');
+    alert('Migration did not complete: '+(e?.message||'Unknown error')+'\n\nThe original siteLedgers document has not been deleted or modified. It is read-only while migration is marked copying; retry safely to resume.');
     render();
   }
 }
