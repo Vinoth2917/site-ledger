@@ -226,9 +226,12 @@ that isn't neutralized under `@media print`.
 - Google Sign-In **cannot work on a `file://` page** — it requires a real
   hosted origin. The app is designed to be hosted on GitHub Pages (free,
   no CLI needed — just upload the file and enable Pages in repo settings).
-- The Firebase config object near the top of the script is a placeholder
-  (`apiKey: "YOUR_API_KEY"` etc.) — `FIREBASE_CONFIGURED` checks whether
-  it's been filled in and shows a setup notice if not.
+- The Firebase config object near the top of `index.html` is populated.
+  Its project ID and ownership must be verified in Firebase Console before
+  release; a populated config does not prove live Authentication or
+  Firestore connectivity. `FIREBASE_CONFIGURED` only checks that the API key
+  is not the placeholder value. Do not add private credentials or
+  service-account keys to this client-side application.
 - **Every time this file is rebuilt from scratch** (as opposed to edited
   in place), the real Firebase config is lost and must be manually
   re-pasted before re-hosting. This has happened repeatedly during
