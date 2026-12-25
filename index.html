@@ -1201,7 +1201,10 @@ async function flushOfflinePending(userUid){
 }
 
 async function saveState(options={}){
-  if(!currentUser || !db) return true;
+  if(!currentUser || !db){
+    setSyncStatus('error');
+    return false;
+  }
   const userUid = currentUser.uid;
   const baseForSave = cloneState(lastSyncedState || state);
   const localForSave = cloneState(state);
