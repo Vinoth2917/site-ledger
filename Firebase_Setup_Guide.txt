@@ -1,8 +1,10 @@
 SITE LEDGER — FIREBASE SETUP GUIDE (Google Login + Cloud Sync)
 =================================================================
 One-time setup, about 15-20 minutes. You'll need a free Google account.
-Nothing here costs money — Firebase's free "Spark" plan comfortably
-covers one engineer's personal ledger for years.
+GitHub Pages can host this static app for free on a public repository.
+Firebase has a no-cost Spark quota, but usage limits apply and charges may
+apply if you upgrade or use paid services. Check current Firebase pricing
+before relying on a particular usage level.
 
 STEP 1 — CREATE A FIREBASE PROJECT
 ------------------------------------
@@ -28,7 +30,19 @@ STEP 3 — CREATE THE DATABASE
    rules_version = '2';
    service cloud.firestore {
      match /databases/{database}/documents {
+       // Legacy single-document ledger. Keep this rule so the app can
+       // read and preserve the pre-migration recovery copy.
        match /siteLedgers/{userId} {
+         allow read, write: if request.auth != null && request.auth.uid == userId;
+       }
+
+       // Expanded V2 ledger metadata document.
+       match /siteLedgerV2/{userId} {
+         allow read, write: if request.auth != null && request.auth.uid == userId;
+       }
+
+       // V2 account and transaction subcollections.
+       match /siteLedgerV2/{userId}/{document=**} {
          allow read, write: if request.auth != null && request.auth.uid == userId;
        }
      }
@@ -107,6 +121,40 @@ STEP 8 — TEST IT
 3. Add a client, log an entry. Then open the same URL on your phone
    and sign in with the same Google account — the same data should
    appear within a second or two.
+
+
+STEP 9 — MIGRATE AN EXISTING LEDGER TO EXPANDED STORAGE
+--------------------------------------------------------
+The current app supports both the old single-document format and the new
+per-document format. Existing data is NOT migrated automatically on login.
+
+1. First publish the updated rules from Step 3. They must include both
+   `siteLedgers/{userId}` and `siteLedgerV2/{userId}` plus its subcollections.
+   The checked-in `firestore.rules` file contains the same owner-only rules.
+2. Deploy the updated app to a staging URL first and sign in with a test
+   account. Verify the V2 read/write permissions before using a live account.
+3. Sign in to the app with the Google account that owns the old ledger.
+4. Open the database migration notice and choose "Back up & migrate database".
+5. The app downloads a JSON backup, copies account and transaction documents
+   in bounded batches, reads the V2 collections back, and verifies the records.
+6. The app switches to V2 only after verification. The original
+   `siteLedgers/{uid}` document is deliberately retained and is not deleted.
+7. Keep the downloaded JSON file and original Firestore document until you
+   have checked the Summary, each account, All Entries, and XLSX/PDF reports.
+
+If a migration is interrupted, the V2 root remains marked as "copying";
+the original legacy document is still available and the migration can be
+re-run. Do not manually delete either collection to try to repair a failed
+migration. Export a fresh JSON backup and investigate first.
+
+New users are initialized directly in V2. An existing legacy user must
+complete migration before online edits are accepted. Offline edits are
+queued locally and are merged into V2 when connectivity returns.
+
+IMPORTANT: The app currently reads the transaction subcollection into the
+browser for summary and linked-ledger calculations. V2 removes the Firestore
+single-document size ceiling, but does not yet implement paginated history
+or server-side reporting for very large ledgers.
 
 TROUBLESHOOTING
 ------------------------------------
