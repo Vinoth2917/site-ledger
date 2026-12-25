@@ -798,6 +798,7 @@ let entrySaveInProgress = false;
 let dataIntegrityBlocked = false;
 let dataIntegrityMessage = '';
 const OFFLINE_PREFIX = 'siteLedger.pending.v1.';
+const FIRESTORE_DOCUMENT_SOFT_LIMIT_BYTES = 900 * 1024;
 
 const SECTION_LABELS = { labour:'Labour', material:'Material', supplier:'Supplier', client:'Client', engineer:'Engineer' };
 
@@ -977,6 +978,16 @@ function writeOfflinePending(uid, payload){
 }
 function clearOfflinePending(uid){
   try{ localStorage.removeItem(offlinePendingKey(uid)); }catch(e){ console.warn('Offline pending state could not be cleared:', e); }
+}
+
+function assertFirestoreDocumentSize(data){
+  const bytes = new TextEncoder().encode(JSON.stringify(data)).length;
+  if(bytes > FIRESTORE_DOCUMENT_SOFT_LIMIT_BYTES){
+    const error = new Error('This ledger is approaching Firestore’s 1 MiB document-size limit. Download a backup and migrate to expanded transaction storage before adding more entries.');
+    error.code = 'ledger/size-limit';
+    throw error;
+  }
+  return bytes;
 }
 
 function applyLedgerSnapshot(data){
@@ -1170,11 +1181,13 @@ async function flushOfflinePending(userUid){
       const snap = await transaction.get(docRef);
       if(pending.mode === 'replace'){
         const replacement = normalizeStateShape(pending.local);
+        assertFirestoreDocumentSize(replacement);
         transaction.set(docRef, replacement);
         return replacement;
       }
       if(!snap.exists){
         const localOnly = normalizeStateShape(pending.local);
+        assertFirestoreDocumentSize(localOnly);
         transaction.set(docRef, localOnly);
         return localOnly;
       }
@@ -1182,6 +1195,7 @@ async function flushOfflinePending(userUid){
       const base = normalizeStateShape(pending.base || remote);
       const local = normalizeStateShape(pending.local);
       const merged = mergeWithRemoteForSave(base, local, remote);
+      assertFirestoreDocumentSize(merged);
       transaction.set(docRef, merged);
       return merged;
     });
@@ -1209,14 +1223,12 @@ async function saveState(options={}){
   const baseForSave = cloneState(lastSyncedState || state);
   const localForSave = cloneState(state);
 
-  // Firestore documents are limited to 1 MiB. This application still uses a
-  // single-document schema, so fail safely before attempting a write that may
-  // exceed the service limit. This guard is not a substitute for migrating
-  // large ledgers to per-transaction documents.
-  const payloadBytes = new TextEncoder().encode(JSON.stringify(localForSave)).length;
-  if(payloadBytes > 900 * 1024){
+  // Fail safely before writing either the local state or a merged state.
+  try{
+    assertFirestoreDocumentSize(localForSave);
+  }catch(e){
     setSyncStatus('error');
-    alert('This ledger is approaching Firestore’s document-size limit. No data was sent. Download a backup and migrate the ledger to the expanded storage format before adding more entries.');
+    alert(e?.message || 'The ledger is too large to save safely.');
     return false;
   }
 
@@ -1245,16 +1257,19 @@ async function saveState(options={}){
         const snap = await transaction.get(docRef);
         if(options.replace){
           const replacement = normalizeStateShape(localForSave);
+          assertFirestoreDocumentSize(replacement);
           transaction.set(docRef, replacement);
           return replacement;
         }
         if(!snap.exists){
           const localOnly = normalizeStateShape(localForSave);
+          assertFirestoreDocumentSize(localOnly);
           transaction.set(docRef, localOnly);
           return localOnly;
         }
         const remote = normalizeStateShape(snap.data());
         const next = mergeWithRemoteForSave(baseForSave, localForSave, remote);
+        assertFirestoreDocumentSize(next);
         transaction.set(docRef, next);
         return next;
       });
