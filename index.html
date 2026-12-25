@@ -810,8 +810,17 @@ function cloneState(value){
   return JSON.parse(JSON.stringify(value));
 }
 
+function stableJsonValue(value){
+  if(Array.isArray(value)) return value.map(stableJsonValue);
+  if(value && typeof value === 'object'){
+    const out={};
+    Object.keys(value).sort().forEach(key=>{ out[key]=stableJsonValue(value[key]); });
+    return out;
+  }
+  return value;
+}
 function sameJson(a, b){
-  return JSON.stringify(a) === JSON.stringify(b);
+  return JSON.stringify(stableJsonValue(a)) === JSON.stringify(stableJsonValue(b));
 }
 
 function normalizeStateShape(data){
