@@ -70,6 +70,12 @@ The client currently loads the full transaction collection for summaries and cro
 | `.github/workflows/qa.yml` | Automated regression checks |
 | `README.md` | This file |
 
+## Hosting deployment
+
+The repository also includes a GitHub Pages deployment workflow. After the approved changes are merged to `main`, a push to `main` publishes only `index.html` to GitHub Pages. It does not deploy this QA branch. Before the first deployment, an administrator must open **Settings → Pages → Build and deployment → Source** and choose **GitHub Actions**.
+
+Expected site address for this repository: `https://vinoth2917.github.io/site-ledger/`. This URL is not active until Pages is enabled and a successful deployment completes. Add `vinoth2917.github.io` to Firebase Authentication's authorized domains before Google Sign-In is tested on the hosted site.
+
 ## Making changes later
 
 The whole app is one HTML file — open it in any text editor. If you (or an
@@ -99,5 +105,6 @@ npm test
 
 The suite runs the Node regression tests plus Firestore owner-isolation tests
 against the local Firebase Emulator Suite. It never connects to the production
-Firebase project. GitHub Actions runs both suites on pushes to `main` and
-`qa/**`, pull requests targeting `main`, and manual workflow dispatches.
+Firebase project. GitHub Actions runs the ledger, Firestore Emulator, and browser smoke suites
+on pushes to `main` and `qa/**`, and pull requests targeting `main`. The Pages
+workflow deploys only after a push to `main`.
