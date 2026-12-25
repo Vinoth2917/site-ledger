@@ -105,3 +105,23 @@ test('an authenticated owner cannot access an arbitrary users collection', async
   await assertFails(setDoc(doc(db, 'privateData/alice'), { secret: 'not allowed' }));
   await assertFails(getDoc(doc(db, 'privateData/alice')));
 });
+
+
+test('legacy ledger remains readable but cannot be changed during or after migration', async () => {
+  const db = testEnv.authenticatedContext('alice').firestore();
+  const legacyRef = doc(db, 'siteLedgers/alice');
+
+  for (const migrationState of ['copying', 'complete']) {
+    await testEnv.clearFirestore();
+    await testEnv.withSecurityRulesDisabled(async context => {
+      await setDoc(doc(context.firestore(), 'siteLedgers/alice'), { legacyBalance: 1000 });
+      await setDoc(doc(context.firestore(), 'siteLedgerV2/alice'), {
+        schemaVersion: 2,
+        migrationState
+      });
+    });
+
+    assert.equal((await assertSucceeds(getDoc(legacyRef))).data().legacyBalance, 1000);
+    await assertFails(setDoc(legacyRef, { legacyBalance: 0 }));
+  }
+});
