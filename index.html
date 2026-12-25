@@ -1110,7 +1110,7 @@ function loadState(){
   }
 
   const docRef = db.collection('siteLedgers').doc(userUid);
-  stopLedgerListener = docRef.onSnapshot(snap => {
+  stopLedgerListener = docRef.onSnapshot({ includeMetadataChanges:true }, snap => {
     try{
       // Keep local unsynced work visible until it has been merged remotely.
       if(pendingSavesByUid[userUid] > 0 || readOfflinePending(userUid)) return;
