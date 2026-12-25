@@ -476,11 +476,51 @@ class FakeWriteBatch {
   }
 }
 
+class FakeFirestoreTransaction {
+  constructor(database) {
+    this.database = database;
+    this.operations = [];
+  }
+  async get(reference) {
+    return reference.get();
+  }
+  set(reference, value, options = {}) {
+    this.operations.push({
+      type: 'set',
+      path: reference.path,
+      value: options.merge
+        ? { ...(this.database.documents.get(reference.path) || {}), ...JSON.parse(JSON.stringify(value)) }
+        : JSON.parse(JSON.stringify(value))
+    });
+    return this;
+  }
+  delete(reference) {
+    this.operations.push({ type: 'delete', path: reference.path });
+    return this;
+  }
+  async commit() {
+    const next = new Map(this.database.documents);
+    for (const operation of this.operations) {
+      if (operation.type === 'delete') next.delete(operation.path);
+      else next.set(operation.path, operation.value);
+    }
+    this.database.documents = next;
+  }
+}
+
 class FakeFirestore {
   constructor() {
     this.documents = new Map();
     this.batchCommitCount = 0;
+    this.transactionCommitCount = 0;
     this.failNextBatch = false;
+  }
+  async runTransaction(callback) {
+    const transaction = new FakeFirestoreTransaction(this);
+    const result = await callback(transaction);
+    await transaction.commit();
+    this.transactionCommitCount++;
+    return result;
   }
   collection(name) {
     return new FakeCollectionReference(this, name);
@@ -578,4 +618,86 @@ test('a large migration is split into bounded Firestore batches and verified', a
   assert.equal(app.ledgerStatesEquivalent(legacy, active.state), true);
   assert.ok(database.batchCommitCount >= 2, '405 transaction documents must require multiple bounded batches');
   assert.equal(app.ledgerStatesEquivalent(legacy, database.read('siteLedgers/' + uid)), true);
+});
+
+
+test('V2 save merges a concurrent remote entry and commits the change atomically', async () => {
+  const app = loadApplication();
+  const database = new FakeFirestore();
+  const uid = 'v2_save_user';
+  const base = {
+    accounts: accounts(),
+    profile: { name: '', business: '', phone: '', address: '' },
+    transactions: []
+  };
+  const remote = JSON.parse(JSON.stringify(base));
+  remote.transactions.push(transaction(
+    'remote_entry', 'engineer', null, null, 'Credit', 5000, 'remote_group', false, 2
+  ));
+  database.seed('siteLedgerV2/' + uid, {
+    schemaVersion: 2,
+    migrationState: 'complete',
+    profile: base.profile,
+    revision: 3
+  });
+  for (const account of app.v2AccountDocuments(base)) {
+    database.seed('siteLedgerV2/' + uid + '/accounts/' + account.id, account);
+  }
+  for (const tx of remote.transactions) {
+    database.seed('siteLedgerV2/' + uid + '/transactions/' + tx.id, tx);
+  }
+  installFakeDatabase(app, database);
+
+  const local = JSON.parse(JSON.stringify(base));
+  local.transactions.push(transaction(
+    'local_entry', 'engineer', null, null, 'Debit', 1200, 'local_group', false, 3
+  ));
+  const saved = await app.saveV2State(uid, base, local);
+  const stored = await app.readV2State(uid, 'server');
+
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(saved.transactions.map(tx => tx.id).sort())),
+    ['local_entry', 'remote_entry']
+  );
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(stored.state.transactions.map(tx => tx.id).sort())),
+    ['local_entry', 'remote_entry']
+  );
+  assert.equal(database.transactionCommitCount, 1);
+  assert.equal(database.read('siteLedgerV2/' + uid).revision, 4);
+});
+
+test('V2 save refuses oversized write sets before committing any partial changes', async () => {
+  const app = loadApplication();
+  const database = new FakeFirestore();
+  const uid = 'v2_write_limit_user';
+  const base = {
+    accounts: accounts(),
+    profile: { name: '', business: '', phone: '', address: '' },
+    transactions: []
+  };
+  database.seed('siteLedgerV2/' + uid, {
+    schemaVersion: 2,
+    migrationState: 'complete',
+    profile: base.profile,
+    revision: 1
+  });
+  for (const account of app.v2AccountDocuments(base)) {
+    database.seed('siteLedgerV2/' + uid + '/accounts/' + account.id, account);
+  }
+  installFakeDatabase(app, database);
+  const local = JSON.parse(JSON.stringify(base));
+  for (let i = 0; i < 450; i++) {
+    local.transactions.push(transaction(
+      'oversize_' + i, 'engineer', null, null, 'Debit', 1,
+      'oversize_group_' + i, false, i + 1
+    ));
+  }
+
+  await assert.rejects(
+    app.saveV2State(uid, base, local),
+    /more than 449 records/
+  );
+  assert.equal(database.transactionCommitCount, 0);
+  assert.equal((await app.readV2State(uid, 'server')).state.transactions.length, 0);
 });
