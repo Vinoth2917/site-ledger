@@ -90,11 +90,14 @@ arithmetic, date balances, linked-entry integrity, backup identifier validation,
 concurrent merge behavior, V2 document round-trips, linked-group batch planning,
 and large-history serialization.
 
-Run locally with:
+Run the full suite locally with Java JDK 25+ and Node.js 22+:
 
 ```sh
-node --test tests/ledger.test.cjs
+npm install
+npm test
 ```
 
-GitHub Actions runs these checks on pushes to `main` and `qa/**`, pull
-requests targeting `main`, and manual workflow dispatches.
+The suite runs the Node regression tests plus Firestore owner-isolation tests
+against the local Firebase Emulator Suite. It never connects to the production
+Firebase project. GitHub Actions runs both suites on pushes to `main` and
+`qa/**`, pull requests targeting `main`, and manual workflow dispatches.
