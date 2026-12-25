@@ -587,6 +587,8 @@ let auth = null;
 let db = null;
 let currentUser = null;
 let stopLedgerListener = null;
+let v2Unsubscribers = [];
+let storageMode = 'unknown'; // 'legacy' until the verified per-document migration is complete
 
 if(FIREBASE_CONFIGURED){
   firebase.initializeApp(firebaseConfig);
@@ -990,14 +992,38 @@ function assertFirestoreDocumentSize(data){
   return bytes;
 }
 
+function stopAllLedgerListeners(){
+  if(stopLedgerListener){
+    try{ stopLedgerListener(); }catch(e){ console.warn('Ledger listener cleanup failed:', e); }
+    stopLedgerListener = null;
+  }
+  v2Unsubscribers.forEach(unsubscribe => {
+    try{ unsubscribe(); }catch(e){ console.warn('V2 listener cleanup failed:', e); }
+  });
+  v2Unsubscribers = [];
+}
+
 function applyLedgerSnapshot(data, fromCache=false){
   const normalized = normalizeStateShape(data);
+  storageMode = 'v2';
   state = normalized;
   lastSyncedState = cloneState(normalized);
   dataIntegrityBlocked = false;
   dataIntegrityMessage = '';
   loaded = true;
   setSyncStatus(fromCache ? 'offline' : 'synced');
+  render();
+}
+
+function applyLegacySnapshot(data, fromCache=false){
+  const normalized = normalizeStateShape(data);
+  storageMode = 'legacy';
+  state = normalized;
+  lastSyncedState = cloneState(normalized);
+  dataIntegrityBlocked = false;
+  dataIntegrityMessage = '';
+  loaded = true;
+  setSyncStatus(fromCache ? 'offline' : 'migration');
   render();
 }
 
@@ -1020,9 +1046,6 @@ function mergeLocalChanges(base, local, remote){
   const removedAccounts = removedAccountIdsBySection(base, local);
   const ownedDeletedGroupIds = new Set();
 
-  // If a local account deletion removed an original transaction, the entire
-  // linked group belongs to that deleted account's source entry and must be
-  // removed from the remote state too. This prevents orphaned mirrors.
   (base.transactions || []).forEach(t => {
     const accountDeleted = t && t.section !== 'engineer' && removedAccounts[t.section]?.has(t.accountId);
     if(accountDeleted && t.auto !== true && t.linkGroupId) ownedDeletedGroupIds.add(t.linkGroupId);
@@ -1089,29 +1112,370 @@ function showIntegrityError(error){
   render();
 }
 
-function pendingChangesSummary(base, local){
-  return { base:cloneState(base), local:cloneState(local), mode:'merge', savedAt:Date.now() };
+function pendingChangesSummary(base, local, mode='merge'){
+  return { base:cloneState(base), local:cloneState(local), mode, storageMode, savedAt:Date.now() };
 }
 
 function mergeWithRemoteForSave(baseForSave, localForSave, remote){
   return mergeLocalChanges(baseForSave, localForSave, remote);
 }
 
-function loadState(){
-  loaded = false;
-  lastSyncedState = null;
-  dataIntegrityBlocked = false;
-  dataIntegrityMessage = '';
-  if(!currentUser || !db) return;
-  if(stopLedgerListener) stopLedgerListener();
+function v2RootRef(userUid){
+  return db.collection('siteLedgerV2').doc(userUid);
+}
+function v2AccountsRef(userUid){
+  return v2RootRef(userUid).collection('accounts');
+}
+function v2TransactionsRef(userUid){
+  return v2RootRef(userUid).collection('transactions');
+}
 
-  const userUid = currentUser.uid;
-  const pending = readOfflinePending(userUid);
+function buildV2StateFromDocuments(rootData, accountDocuments, transactionDocuments){
+  const accounts = { labour:[], material:[], supplier:[], client:[] };
+  accountDocuments.forEach(item => {
+    if(!item || !['labour','material','supplier','client'].includes(item.section)){
+      throw new Error('The migrated ledger contains an invalid account document.');
+    }
+    accounts[item.section].push({ id:item.id, name:item.name });
+  });
+  return normalizeStateShape({
+    accounts,
+    transactions:transactionDocuments.map(item => ({...item})),
+    profile:rootData && rootData.profile ? rootData.profile : defaultProfile()
+  });
+}
+
+function stateForMigrationComparison(input){
+  const normalized = normalizeStateShape(input);
+  return {
+    accounts:{
+      labour:normalized.accounts.labour.slice().sort((a,b)=>a.id.localeCompare(b.id)),
+      material:normalized.accounts.material.slice().sort((a,b)=>a.id.localeCompare(b.id)),
+      supplier:normalized.accounts.supplier.slice().sort((a,b)=>a.id.localeCompare(b.id)),
+      client:normalized.accounts.client.slice().sort((a,b)=>a.id.localeCompare(b.id))
+    },
+    transactions:normalized.transactions.slice().sort((a,b)=>a.id.localeCompare(b.id)),
+    profile:normalized.profile
+  };
+}
+function ledgerStatesEquivalent(a,b){
+  return sameJson(stateForMigrationComparison(a),stateForMigrationComparison(b));
+}
+
+async function readV2State(userUid, source='server', allowIncomplete=false){
+  const rootSnap = await v2RootRef(userUid).get({source});
+  if(!rootSnap.exists) return null;
+  const rootData = rootSnap.data() || {};
+  if(rootData.schemaVersion !== 2) throw new Error('The expanded ledger has an unsupported schema version.');
+  if(rootData.migrationState !== 'complete' && !allowIncomplete){
+    return {incomplete:true,rootData,fromCache:!!(rootSnap.metadata && rootSnap.metadata.fromCache)};
+  }
+  const [accountSnap,transactionSnap] = await Promise.all([
+    v2AccountsRef(userUid).get({source}),
+    v2TransactionsRef(userUid).get({source})
+  ]);
+  const accountDocuments=accountSnap.docs.map(doc=>({...doc.data(),id:doc.id}));
+  const transactionDocuments=transactionSnap.docs.map(doc=>({...doc.data(),id:doc.id}));
+  return {
+    state:buildV2StateFromDocuments(rootData,accountDocuments,transactionDocuments),
+    rootData,
+    fromCache:!!(rootSnap.metadata && rootSnap.metadata.fromCache) ||
+      !!(accountSnap.metadata && accountSnap.metadata.fromCache) ||
+      !!(transactionSnap.metadata && transactionSnap.metadata.fromCache)
+  };
+}
+
+function v2AccountDocuments(input){
+  const normalized=normalizeStateShape(input);
+  const out=[];
+  ['labour','material','supplier','client'].forEach(section=>{
+    normalized.accounts[section].forEach(account=>out.push({id:account.id,section,name:account.name}));
+  });
+  return out;
+}
+function v2TransactionDocuments(input){
+  return normalizeStateShape(input).transactions.map(t=>cloneState(t));
+}
+
+function groupTransactionWriteOperations(remote,next){
+  const remoteMap=new Map((remote.transactions||[]).map(t=>[t.id,t]));
+  const nextMap=new Map((next.transactions||[]).map(t=>[t.id,t]));
+  const ids=new Set([...remoteMap.keys(),...nextMap.keys()]);
+  const groups=new Map();
+  ids.forEach(id=>{
+    const before=remoteMap.get(id), after=nextMap.get(id);
+    if(before && after && sameJson(before,after)) return;
+    const groupId=(after||before).linkGroupId||id;
+    if(!groups.has(groupId)) groups.set(groupId,[]);
+    groups.get(groupId).push(after
+      ? {collection:'transactions',id,type:'set',data:cloneState(after)}
+      : {collection:'transactions',id,type:'delete'});
+  });
+  return Array.from(groups.values());
+}
+
+function planV2WriteGroups(remoteInput,nextInput){
+  const remote=normalizeStateShape(remoteInput), next=normalizeStateShape(nextInput);
+  const remoteAccounts=new Map(), nextAccounts=new Map();
+  ['labour','material','supplier','client'].forEach(section=>{
+    remote.accounts[section].forEach(a=>remoteAccounts.set(a.id,{...a,section}));
+    next.accounts[section].forEach(a=>nextAccounts.set(a.id,{...a,section}));
+  });
+  const accountUpserts=[], accountDeletes=[];
+  const ids=new Set([...remoteAccounts.keys(),...nextAccounts.keys()]);
+  ids.forEach(id=>{
+    const before=remoteAccounts.get(id), after=nextAccounts.get(id);
+    if(before && after && sameJson(before,after)) return;
+    if(after) accountUpserts.push([{collection:'accounts',id,type:'set',data:after}]);
+    else accountDeletes.push([{collection:'accounts',id,type:'delete'}]);
+  });
+  // Linked records are committed together, so a failed multi-batch account
+  // deletion cannot leave a half-deleted mirror group.
+  return [...accountUpserts,...groupTransactionWriteOperations(remote,next),...accountDeletes];
+}
+
+function planV2MigrationGroups(targetInput,existingAccounts,existingTransactions){
+  const target=normalizeStateShape(targetInput);
+  const targetAccounts=v2AccountDocuments(target), targetTransactions=v2TransactionDocuments(target);
+  const accountIds=new Set(targetAccounts.map(a=>a.id)), transactionIds=new Set(targetTransactions.map(t=>t.id));
+  const groups=[];
+  targetAccounts.forEach(a=>groups.push([{collection:'accounts',id:a.id,type:'set',data:a}]));
+  const targetGroups=new Map();
+  targetTransactions.forEach(t=>{
+    if(!targetGroups.has(t.linkGroupId)) targetGroups.set(t.linkGroupId,[]);
+    targetGroups.get(t.linkGroupId).push({collection:'transactions',id:t.id,type:'set',data:t});
+  });
+  targetGroups.forEach(g=>groups.push(g));
+  const staleGroups=new Map();
+  existingTransactions.forEach(t=>{
+    if(transactionIds.has(t.id)) return;
+    const key=t.linkGroupId||t.id;
+    if(!staleGroups.has(key)) staleGroups.set(key,[]);
+    staleGroups.get(key).push({collection:'transactions',id:t.id,type:'delete'});
+  });
+  staleGroups.forEach(g=>groups.push(g));
+  existingAccounts.forEach(a=>{
+    if(!accountIds.has(a.id)) groups.push([{collection:'accounts',id:a.id,type:'delete'}]);
+  });
+  return groups;
+}
+
+async function commitV2OperationGroups(userUid,groups){
+  let batch=db.batch(), writeCount=0;
+  for(const group of groups){
+    if(!group || !group.length) continue;
+    if(group.length>400) throw new Error('A linked transaction group is too large to commit safely.');
+    if(writeCount>0 && writeCount+group.length>400){
+      await batch.commit();
+      batch=db.batch();
+      writeCount=0;
+    }
+    group.forEach(op=>{
+      const collectionRef=op.collection==='accounts'?v2AccountsRef(userUid):v2TransactionsRef(userUid);
+      const ref=collectionRef.doc(op.id);
+      if(op.type==='set') batch.set(ref,op.data);
+      else if(op.type==='delete') batch.delete(ref);
+      else throw new Error('Unsupported Firestore migration operation.');
+    });
+    writeCount+=group.length;
+  }
+  if(writeCount>0) await batch.commit();
+}
+
+function assertV2DocumentSizes(input){
+  const normalized=normalizeStateShape(input);
+  assertFirestoreDocumentSize({schemaVersion:2,migrationState:'complete',profile:normalized.profile});
+  v2AccountDocuments(normalized).forEach(a=>assertFirestoreDocumentSize(a));
+  v2TransactionDocuments(normalized).forEach(t=>assertFirestoreDocumentSize(t));
+  return true;
+}
+
+async function initializeV2Ledger(userUid,targetInput){
+  const target=normalizeStateShape(targetInput);
+  assertV2DocumentSizes(target);
+  const rootRef=v2RootRef(userUid);
+  const currentRoot=await rootRef.get({source:'server'});
+  if(currentRoot.exists && currentRoot.data()?.migrationState==='complete'){
+    const active=await readV2State(userUid,'server');
+    return active.state;
+  }
+  await rootRef.set({
+    schemaVersion:2,
+    migrationState:'copying',
+    migrationStartedAt:Date.now(),
+    legacyBackupPath:'siteLedgers/'+userUid
+  },{merge:true});
+
+  const [accountSnap,transactionSnap]=await Promise.all([
+    v2AccountsRef(userUid).get({source:'server'}),
+    v2TransactionsRef(userUid).get({source:'server'})
+  ]);
+  const existingAccounts=accountSnap.docs.map(doc=>({...doc.data(),id:doc.id}));
+  const existingTransactions=transactionSnap.docs.map(doc=>({...doc.data(),id:doc.id}));
+  await commitV2OperationGroups(userUid,planV2MigrationGroups(target,existingAccounts,existingTransactions));
+
+  const verified=await readV2State(userUid,'server',true);
+  if(!verified || !ledgerStatesEquivalent(target,verified.state)){
+    throw new Error('Migration verification failed. The original ledger is unchanged; retry to resume safely.');
+  }
+  await rootRef.set({
+    schemaVersion:2,
+    migrationState:'complete',
+    profile:target.profile,
+    transactionCount:target.transactions.length,
+    accountCount:v2AccountDocuments(target).length,
+    migratedAt:Date.now(),
+    updatedAt:Date.now(),
+    legacyBackupPath:'siteLedgers/'+userUid
+  },{merge:true});
+
+  const active=await readV2State(userUid,'server');
+  if(!active || !ledgerStatesEquivalent(target,active.state)){
+    throw new Error('Final verification failed. The original backup remains preserved; do not delete it.');
+  }
+  return active.state;
+}
+
+async function saveV2State(userUid,baseInput,localInput,options={}){
+  const remoteResult=await readV2State(userUid,'server');
+  if(!remoteResult || remoteResult.incomplete) throw new Error('The expanded ledger is not active. Finish migration before saving.');
+  const base=normalizeStateShape(baseInput||remoteResult.state);
+  const local=normalizeStateShape(localInput);
+  const next=options.replace?local:mergeWithRemoteForSave(base,local,remoteResult.state);
+  assertV2DocumentSizes(next);
+  await commitV2OperationGroups(userUid,planV2WriteGroups(remoteResult.state,next));
+  await v2RootRef(userUid).set({
+    schemaVersion:2,
+    migrationState:'complete',
+    profile:next.profile,
+    updatedAt:Date.now(),
+    legacyBackupPath:'siteLedgers/'+userUid
+  },{merge:true});
+  return next;
+}
+
+function attachV2Listeners(userUid){
+  stopAllLedgerListeners();
+  let rootSnap=null, accountSnap=null, transactionSnap=null;
+  const tryApply=()=>{
+    if(!rootSnap || !accountSnap || !transactionSnap || !currentUser || currentUser.uid!==userUid) return;
+    if(pendingSavesByUid[userUid]>0 || readOfflinePending(userUid)) return;
+    if(!rootSnap.exists){
+      showIntegrityError(new Error('The expanded ledger metadata disappeared. The legacy backup has not been changed.'));
+      return;
+    }
+    try{
+      const rootData=rootSnap.data()||{};
+      if(rootData.schemaVersion!==2 || rootData.migrationState!=='complete'){
+        showIntegrityError(new Error('The expanded ledger is incomplete. Resume migration before editing.'));
+        return;
+      }
+      const accounts=accountSnap.docs.map(doc=>({...doc.data(),id:doc.id}));
+      const transactions=transactionSnap.docs.map(doc=>({...doc.data(),id:doc.id}));
+      const next=buildV2StateFromDocuments(rootData,accounts,transactions);
+      const fromCache=!!(rootSnap.metadata&&rootSnap.metadata.fromCache) ||
+        !!(accountSnap.metadata&&accountSnap.metadata.fromCache) ||
+        !!(transactionSnap.metadata&&transactionSnap.metadata.fromCache);
+      applyLedgerSnapshot(next,fromCache);
+    }catch(e){
+      console.error('Expanded ledger listener validation failed:',e);
+      showIntegrityError(e);
+    }
+  };
+  const onError=e=>{
+    console.error('Expanded ledger listener failed:',e);
+    if(!loaded) showIntegrityError(new Error('The expanded ledger could not be loaded safely. The legacy backup remains preserved.'));
+    else setSyncStatus(navigator.onLine===false?'offline':'error');
+  };
+  const unsubs=[
+    v2RootRef(userUid).onSnapshot({includeMetadataChanges:true},snap=>{rootSnap=snap;tryApply();},onError),
+    v2AccountsRef(userUid).onSnapshot({includeMetadataChanges:true},snap=>{accountSnap=snap;tryApply();},onError),
+    v2TransactionsRef(userUid).onSnapshot({includeMetadataChanges:true},snap=>{transactionSnap=snap;tryApply();},onError)
+  ];
+  v2Unsubscribers=unsubs;
+  stopLedgerListener=()=>{unsubs.forEach(unsub=>{try{unsub();}catch(e){}});v2Unsubscribers=[];};
+}
+
+function attachLegacyListener(userUid){
+  stopAllLedgerListeners();
+  const ref=db.collection('siteLedgers').doc(userUid);
+  stopLedgerListener=ref.onSnapshot({includeMetadataChanges:true},snap=>{
+    if(!currentUser || currentUser.uid!==userUid || storageMode!=='legacy') return;
+    if(pendingSavesByUid[userUid]>0 || readOfflinePending(userUid)) return;
+    if(!snap.exists){
+      showIntegrityError(new Error('The original legacy ledger disappeared. No replacement ledger was created.'));
+      return;
+    }
+    try{ applyLegacySnapshot(snap.data(),!!(snap.metadata&&snap.metadata.fromCache)); }
+    catch(e){ showIntegrityError(e); }
+  },e=>{
+    console.error('Legacy ledger listener failed:',e);
+    if(!loaded) showIntegrityError(new Error('The original ledger could not be loaded safely. No data was replaced.'));
+    else setSyncStatus(navigator.onLine===false?'offline':'error');
+  });
+}
+
+async function flushOfflinePending(userUid){
+  const pending=readOfflinePending(userUid);
+  if(!pending || !pending.local || !currentUser || currentUser.uid!==userUid || !db) return true;
+  if(navigator.onLine===false) return false;
+  try{
+    const local=normalizeStateShape(pending.local);
+    const base=normalizeStateShape(pending.base||local);
+    let result;
+    const v2=await readV2State(userUid,'server');
+    if(v2 && !v2.incomplete){
+      result=pending.mode==='replace'
+        ? await saveV2State(userUid,v2.state,local,{replace:true})
+        : await saveV2State(userUid,base,local);
+    }else{
+      const legacySnap=await db.collection('siteLedgers').doc(userUid).get({source:'server'});
+      if(legacySnap.exists){
+        const remote=normalizeStateShape(legacySnap.data());
+        const merged=pending.mode==='replace'?local:mergeWithRemoteForSave(base,local,remote);
+        result=await initializeV2Ledger(userUid,merged);
+      }else{
+        result=await initializeV2Ledger(userUid,local);
+      }
+    }
+    clearOfflinePending(userUid);
+    if(currentUser && currentUser.uid===userUid){
+      state=cloneState(result);
+      lastSyncedState=cloneState(result);
+      storageMode='v2';
+      dataIntegrityBlocked=false;
+      dataIntegrityMessage='';
+      attachV2Listeners(userUid);
+      setSyncStatus('synced');
+      render();
+    }
+    return true;
+  }catch(e){
+    console.error('Pending offline synchronization failed:',e);
+    if(currentUser && currentUser.uid===userUid){
+      setSyncStatus(e?.code==='ledger/size-limit'?'error':'offline');
+    }
+    return false;
+  }
+}
+
+function loadState(){
+  loaded=false;
+  lastSyncedState=null;
+  dataIntegrityBlocked=false;
+  dataIntegrityMessage='';
+  storageMode='unknown';
+  if(!currentUser || !db) return;
+  stopAllLedgerListeners();
+
+  const userUid=currentUser.uid;
+  const pending=readOfflinePending(userUid);
   if(pending && pending.local){
     try{
-      state = normalizeStateShape(pending.local);
-      lastSyncedState = pending.base ? normalizeStateShape(pending.base) : cloneState(state);
-      loaded = true;
+      state=normalizeStateShape(pending.local);
+      lastSyncedState=pending.base?normalizeStateShape(pending.base):cloneState(state);
+      storageMode=pending.storageMode||'unknown';
+      loaded=true;
       setSyncStatus('offline');
       render();
     }catch(e){
@@ -1120,106 +1484,111 @@ function loadState(){
     }
   }
 
-  const docRef = db.collection('siteLedgers').doc(userUid);
-  stopLedgerListener = docRef.onSnapshot({ includeMetadataChanges:true }, snap => {
-    try{
-      // Keep local unsynced work visible until it has been merged remotely.
-      if(pendingSavesByUid[userUid] > 0 || readOfflinePending(userUid)) return;
-      if(!snap.exists){
-        // A cached "missing document" is not proof that the server has no
-        // ledger. Never initialize a fresh ledger until the server confirms it.
-        if(snap.metadata && snap.metadata.fromCache){
-          setSyncStatus('offline');
-          if(!loaded){
-            loaded = true;
-            dataIntegrityBlocked = true;
-            dataIntegrityMessage = 'The server has not confirmed whether a ledger already exists. Reconnect to verify your data before creating a new ledger.';
-            render();
-          }
-          return;
-        }
-        // If this device had a cached ledger but the server now reports that
-        // the document is missing, preserve the cached data and require manual
-        // recovery. Do not replace it with an empty default ledger.
-        if(lastSyncedState){
-          showIntegrityError(new Error('This device has a cached ledger, but the server reports that its document is missing. No empty ledger was created. Download the cached backup and verify Firebase before continuing.'));
-          return;
-        }
-        const freshState = { accounts: defaultAccounts(), transactions: [], profile: defaultProfile() };
-        state = freshState;
-        lastSyncedState = cloneState(freshState);
-        loaded = true;
-        snap.ref.set(freshState).then(() => setSyncStatus('synced')).catch(e => setSyncStatus('error'));
-        render();
-        return;
-      }
-      applyLedgerSnapshot(snap.data(), !!(snap.metadata && snap.metadata.fromCache));
-    }catch(e){
-      console.error('Load/sync failed', e);
-      showIntegrityError(e);
+  const loadFrom=async source=>{
+    if(pending && source==='server'){
+      await flushOfflinePending(userUid);
+      return;
     }
-  }, e => {
-    console.error('Ledger listener failed', e);
-    setSyncStatus(navigator.onLine === false ? 'offline' : 'error');
-    if(!loaded){
-      // Never replace potentially valid/valuable remote data with a fresh empty
-      // ledger when loading fails. Show a blocking integrity state instead.
-      loaded = true;
-      dataIntegrityBlocked = true;
-      dataIntegrityMessage = 'The ledger could not be loaded safely. No existing data was replaced.';
+    const v2=await readV2State(userUid,source);
+    if(v2 && !v2.incomplete){
+      storageMode='v2';
+      state=cloneState(v2.state);
+      lastSyncedState=cloneState(v2.state);
+      loaded=true;
+      setSyncStatus(v2.fromCache?'offline':'synced');
       render();
+      attachV2Listeners(userUid);
+      return;
     }
-  });
 
-  // A pending local save can survive a page reload. The browser's "online"
-  // event will not fire when the page starts while already online, so retry it
-  // immediately instead of leaving the ledger permanently unsynchronized.
-  if(pending && navigator.onLine !== false){
-    flushOfflinePending(userUid).catch(e => console.error('Startup offline sync failed:', e));
-  }
+    const legacySnap=await db.collection('siteLedgers').doc(userUid).get({source});
+    if(legacySnap.exists){
+      storageMode='legacy';
+      applyLegacySnapshot(legacySnap.data(),!!(legacySnap.metadata&&legacySnap.metadata.fromCache));
+      attachLegacyListener(userUid);
+      return;
+    }
+
+    if(v2 && v2.incomplete){
+      throw new Error('A previous expanded-ledger migration was interrupted. The original legacy data remains preserved; resume migration to finish.');
+    }
+    if(source==='cache'){
+      throw new Error('No verified ledger is available in this device cache. Reconnect before creating or migrating a ledger.');
+    }
+
+    const fresh={accounts:defaultAccounts(),transactions:[],profile:defaultProfile()};
+    const created=await initializeV2Ledger(userUid,fresh);
+    storageMode='v2';
+    state=cloneState(created);
+    lastSyncedState=cloneState(created);
+    loaded=true;
+    setSyncStatus('synced');
+    render();
+    attachV2Listeners(userUid);
+  };
+
+  const source=navigator.onLine===false?'cache':'server';
+  loadFrom(source).catch(async e=>{
+    console.error('Ledger load failed:',e);
+    if(source==='server'){
+      try{ await loadFrom('cache'); return; }catch(cacheError){ e=cacheError; }
+    }
+    if(!loaded) showIntegrityError(e);
+    else setSyncStatus(navigator.onLine===false?'offline':'error');
+  });
 }
 
-async function flushOfflinePending(userUid){
-  const pending = readOfflinePending(userUid);
-  if(!pending || !pending.local || !currentUser || currentUser.uid !== userUid || !db) return true;
+async function beginLedgerMigration(){
+  if(!currentUser || !db) return;
+  const userUid=currentUser.uid;
+  if(navigator.onLine===false){
+    alert('Connect to the internet before migrating. The original ledger will remain unchanged.');
+    return;
+  }
+  if(pendingSavesByUid[userUid]>0 || readOfflinePending(userUid)){
+    alert('Synchronize pending changes before migrating. No database changes were made.');
+    return;
+  }
+  if(!confirm('Site Ledger will download a JSON backup, copy every account and transaction to expanded Firestore storage, and verify the new data. The original siteLedgers document will remain untouched. Continue?')) return;
+
   try{
-    const docRef = db.collection('siteLedgers').doc(userUid);
-    const result = await db.runTransaction(async transaction => {
-      const snap = await transaction.get(docRef);
-      if(pending.mode === 'replace'){
-        const replacement = normalizeStateShape(pending.local);
-        assertFirestoreDocumentSize(replacement);
-        transaction.set(docRef, replacement);
-        return replacement;
+    setSyncStatus('connecting');
+    const legacySnap=await db.collection('siteLedgers').doc(userUid).get({source:'server'});
+    if(!legacySnap.exists) throw new Error('The original legacy ledger could not be found on the server.');
+    const sourceState=normalizeStateShape(legacySnap.data());
+    downloadFile(JSON.stringify(sourceState,null,2),'site_ledger_pre_migration_'+todayStr()+'.json','application/json');
+
+    const v2=await readV2State(userUid,'server');
+    if(v2 && !v2.incomplete){
+      if(!ledgerStatesEquivalent(sourceState,v2.state)){
+        throw new Error('A completed expanded ledger already exists but differs from the original backup. Automatic migration stopped to avoid overwriting either copy.');
       }
-      if(!snap.exists){
-        const localOnly = normalizeStateShape(pending.local);
-        assertFirestoreDocumentSize(localOnly);
-        transaction.set(docRef, localOnly);
-        return localOnly;
-      }
-      const remote = normalizeStateShape(snap.data());
-      const base = normalizeStateShape(pending.base || remote);
-      const local = normalizeStateShape(pending.local);
-      const merged = mergeWithRemoteForSave(base, local, remote);
-      assertFirestoreDocumentSize(merged);
-      transaction.set(docRef, merged);
-      return merged;
-    });
-    clearOfflinePending(userUid);
-    if(currentUser && currentUser.uid === userUid){
-      state = cloneState(result);
-      lastSyncedState = cloneState(result);
+      state=cloneState(v2.state);
+      lastSyncedState=cloneState(v2.state);
+      storageMode='v2';
+      attachV2Listeners(userUid);
       setSyncStatus('synced');
       render();
+      alert('The expanded database is already active and matches the preserved legacy data.');
+      return;
     }
-    return true;
+
+    const migrated=await initializeV2Ledger(userUid,sourceState);
+    state=cloneState(migrated);
+    lastSyncedState=cloneState(migrated);
+    storageMode='v2';
+    dataIntegrityBlocked=false;
+    dataIntegrityMessage='';
+    attachV2Listeners(userUid);
+    setSyncStatus('synced');
+    render();
+    alert('Database migration completed and verified. The original Firestore document and downloaded JSON backup were preserved.');
   }catch(e){
-    console.error('Pending offline sync failed:', e);
-    if(currentUser && currentUser.uid === userUid){
-      setSyncStatus(e?.code === 'ledger/size-limit' ? 'error' : 'offline');
-    }
-    return false;
+    console.error('Database migration failed:',e);
+    storageMode='legacy';
+    setSyncStatus('error');
+    alert('Migration did not complete: '+(e?.message||'Unknown error')+'\n\nThe original siteLedgers document has not been deleted or modified. You can retry safely.');
+    render();
   }
 }
 
@@ -1228,105 +1597,77 @@ async function saveState(options={}){
     setSyncStatus('error');
     return false;
   }
-  const userUid = currentUser.uid;
-  const baseForSave = cloneState(lastSyncedState || state);
-  const localForSave = cloneState(state);
-
-  // Fail safely before writing either the local state or a merged state.
-  try{
-    assertFirestoreDocumentSize(localForSave);
-  }catch(e){
+  const userUid=currentUser.uid;
+  const baseForSave=cloneState(lastSyncedState||state);
+  const localForSave=normalizeStateShape(cloneState(state));
+  try{ assertV2DocumentSizes(localForSave); }
+  catch(e){
     setSyncStatus('error');
-    alert(e?.message || 'The ledger is too large to save safely.');
+    alert(e?.message||'The ledger contains a document that is too large to save safely.');
     return false;
   }
 
-  pendingSavesByUid[userUid] = (pendingSavesByUid[userUid] || 0) + 1;
-
-  const task = saveQueue.then(async () => {
-    setSyncStatus(navigator.onLine === false ? 'offline' : 'connecting');
-    const docRef = db.collection('siteLedgers').doc(userUid);
+  pendingSavesByUid[userUid]=(pendingSavesByUid[userUid]||0)+1;
+  const task=saveQueue.then(async()=>{
+    setSyncStatus(navigator.onLine===false?'offline':'connecting');
     try{
-      if(navigator.onLine === false){
-        const existingPending = readOfflinePending(userUid);
-        const preserveReplace = options.replace === true || existingPending?.mode === 'replace';
-        const payload = preserveReplace
-          ? { mode:'replace', base:baseForSave, local:localForSave, savedAt:Date.now() }
-          : pendingChangesSummary(baseForSave, localForSave);
-        if(!writeOfflinePending(userUid, payload)) throw new Error('Offline storage is unavailable; changes cannot be safely queued.');
-        saveOutcomeByUid[userUid] = 'offline';
-        if(currentUser && currentUser.uid === userUid){
-          setSyncStatus('offline');
-          render();
-        }
+      if(navigator.onLine===false){
+        const existing=readOfflinePending(userUid);
+        const mode=options.replace===true||existing?.mode==='replace'?'replace':'merge';
+        const payload=pendingChangesSummary(baseForSave,localForSave,mode);
+        if(!writeOfflinePending(userUid,payload)) throw new Error('Offline storage is unavailable; changes cannot be safely queued.');
+        saveOutcomeByUid[userUid]='offline';
+        if(currentUser&&currentUser.uid===userUid){setSyncStatus('offline');render();}
         return true;
       }
-
-      const merged = await db.runTransaction(async transaction => {
-        const snap = await transaction.get(docRef);
-        if(options.replace){
-          const replacement = normalizeStateShape(localForSave);
-          assertFirestoreDocumentSize(replacement);
-          transaction.set(docRef, replacement);
-          return replacement;
-        }
-        if(!snap.exists){
-          const localOnly = normalizeStateShape(localForSave);
-          assertFirestoreDocumentSize(localOnly);
-          transaction.set(docRef, localOnly);
-          return localOnly;
-        }
-        const remote = normalizeStateShape(snap.data());
-        const next = mergeWithRemoteForSave(baseForSave, localForSave, remote);
-        assertFirestoreDocumentSize(next);
-        transaction.set(docRef, next);
-        return next;
-      });
-
+      if(storageMode!=='v2'){
+        const error=new Error('Migrate the existing ledger to expanded storage before editing. Your original data is still available and has not been changed.');
+        error.code='ledger/migration-required';
+        throw error;
+      }
+      const merged=await saveV2State(userUid,baseForSave,localForSave,{replace:options.replace===true});
       clearOfflinePending(userUid);
-      saveOutcomeByUid[userUid] = 'synced';
-      if(currentUser && currentUser.uid === userUid && pendingSavesByUid[userUid] === 1){
-        state = cloneState(merged);
-        lastSyncedState = cloneState(merged);
-        dataIntegrityBlocked = false;
+      saveOutcomeByUid[userUid]='synced';
+      if(currentUser&&currentUser.uid===userUid){
+        state=cloneState(merged);
+        lastSyncedState=cloneState(merged);
+        dataIntegrityBlocked=false;
         render();
-      }else if(currentUser && currentUser.uid === userUid){
-        lastSyncedState = cloneState(merged);
       }
       return true;
     }catch(e){
-      console.error('Save failed', e);
-      const canQueue = e && (e.code === 'unavailable' || navigator.onLine === false);
+      console.error('Save failed:',e);
+      if(e?.code==='ledger/migration-required'){
+        saveOutcomeByUid[userUid]='error';
+        if(currentUser&&currentUser.uid===userUid){setSyncStatus('migration');alert(e.message);}
+        return false;
+      }
+      const canQueue=e&&(e.code==='unavailable'||e.code==='deadline-exceeded'||navigator.onLine===false);
       if(canQueue){
-        const existingPending = readOfflinePending(userUid);
-        const preserveReplace = options.replace === true || existingPending?.mode === 'replace';
-        const payload = preserveReplace
-          ? { mode:'replace', base:baseForSave, local:localForSave, savedAt:Date.now() }
-          : pendingChangesSummary(baseForSave, localForSave);
-        if(writeOfflinePending(userUid, payload)){
-          saveOutcomeByUid[userUid] = 'offline';
-          if(currentUser && currentUser.uid === userUid) setSyncStatus('offline');
+        const existing=readOfflinePending(userUid);
+        const mode=options.replace===true||existing?.mode==='replace'?'replace':'merge';
+        if(writeOfflinePending(userUid,pendingChangesSummary(baseForSave,localForSave,mode))){
+          saveOutcomeByUid[userUid]='offline';
+          if(currentUser&&currentUser.uid===userUid)setSyncStatus('offline');
           return true;
         }
       }
-      saveOutcomeByUid[userUid] = 'error';
-      if(currentUser && currentUser.uid === userUid) setSyncStatus('error');
+      saveOutcomeByUid[userUid]='error';
+      if(currentUser&&currentUser.uid===userUid)setSyncStatus('error');
       return false;
     }
-  }).finally(() => {
-    pendingSavesByUid[userUid] = Math.max(0, (pendingSavesByUid[userUid] || 1) - 1);
-    if(currentUser && currentUser.uid === userUid && pendingSavesByUid[userUid] === 0){
-      const outcome = saveOutcomeByUid[userUid];
-      if(readOfflinePending(userUid) || navigator.onLine === false || outcome === 'offline') setSyncStatus('offline');
-      else if(outcome === 'error') setSyncStatus('error');
-      else setSyncStatus('synced');
+  }).finally(()=>{
+    pendingSavesByUid[userUid]=Math.max(0,(pendingSavesByUid[userUid]||1)-1);
+    if(currentUser&&currentUser.uid===userUid&&pendingSavesByUid[userUid]===0){
+      const outcome=saveOutcomeByUid[userUid];
+      if(readOfflinePending(userUid)||navigator.onLine===false||outcome==='offline')setSyncStatus('offline');
+      else if(outcome==='error')setSyncStatus(storageMode==='legacy'?'migration':'error');
+      else setSyncStatus(storageMode==='legacy'?'migration':'synced');
     }
   });
-
-  saveQueue = task.then(() => undefined, () => undefined);
+  saveQueue=task.then(()=>undefined,()=>undefined);
   return task;
 }
-
 
 function setSyncStatus(mode){
   const el = document.getElementById('syncStatus');
