@@ -10,8 +10,9 @@ service cloud.firestore {
       let v2Path = /databases/$(database)/documents/siteLedgerV2/$(userId);
       // Stop old application versions from changing the source once copying
       // begins. Keep legacy reads available for verification and recovery.
-      return !exists(v2Path)
-        || !(get(v2Path).data.migrationState in ['copying', 'complete']);
+      return exists(v2Path)
+        ? !(get(v2Path).data.migrationState in ['copying', 'complete'])
+        : true;
     }
 
     match /siteLedgers/{userId} {
