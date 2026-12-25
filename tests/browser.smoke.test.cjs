@@ -74,7 +74,7 @@ const fakeFirebase = [
   '  authFactory.GoogleAuthProvider = function GoogleAuthProvider() {};',
   '  window.firebase = { initializeApp() {}, auth: authFactory, firestore: () => firestoreApi };',
   '})();'
-].join('\\n');
+].join('\n');
 
 let server;
 let browser;
