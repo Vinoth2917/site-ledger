@@ -1138,6 +1138,13 @@ function loadState(){
           }
           return;
         }
+        // If this device had a cached ledger but the server now reports that
+        // the document is missing, preserve the cached data and require manual
+        // recovery. Do not replace it with an empty default ledger.
+        if(lastSyncedState){
+          showIntegrityError(new Error('This device has a cached ledger, but the server reports that its document is missing. No empty ledger was created. Download the cached backup and verify Firebase before continuing.'));
+          return;
+        }
         const freshState = { accounts: defaultAccounts(), transactions: [], profile: defaultProfile() };
         state = freshState;
         lastSyncedState = cloneState(freshState);
@@ -1773,11 +1780,15 @@ function render(){
     if(safeFormula) safeFormula.textContent = 'Ledger safety check blocked normal editing';
     if(safeView) safeView.textContent = 'Locked · data validation failed';
     if(safeFilter) safeFilter.textContent = 'No edits allowed';
+    const cachedBackupAction = lastSyncedState
+      ? '<button type="button" class="ghost" onclick="downloadBackup()">Download cached ledger backup (.json)</button>'
+      : '';
     document.getElementById('mainContent').innerHTML = `
       <div class="integrity-block">
         <div class="integrity-title">Ledger safety check blocked normal editing</div>
         <p>${escapeHtml(dataIntegrityMessage || 'The stored ledger data could not be validated safely.')}</p>
         <p>No existing remote data has been replaced. Resolve the data issue or restore a verified JSON backup before continuing.</p>
+        ${cachedBackupAction}
       </div>`;
     return;
   }
