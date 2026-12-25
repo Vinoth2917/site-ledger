@@ -77,7 +77,8 @@ from the server, normalizes it, creates/resumes a V2 root marked
 transaction groups in batches of at most 400 operations, reads all V2
 documents back, compares canonicalized states, and only then changes the
 root to `migrationState: 'complete'`. The source `siteLedgers/{uid}`
-document is retained as an immutable recovery copy. An interrupted copy can
+document is retained as a read-only recovery copy for app clients after the
+V2 root enters `copying` (the owner-only rules still permit reads). An interrupted copy can
 be resumed by rerunning the migration action.
 
 New users are initialized directly in V2. The save adapter reads the current
