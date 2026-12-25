@@ -115,6 +115,26 @@ easiest free option is GitHub Pages:
    That's your app's permanent address. Bookmark it, and on your
    phone use "Add to Home Screen" so it opens like an app icon.
 
+STEP 6A — ENABLE AUTOMATIC GITHUB PAGES DEPLOYMENT
+------------------------------------------------------
+This repository includes a GitHub Actions workflow that publishes only
+`index.html` after an approved change is merged into `main`. The QA
+branch is not deployed.
+
+1. Open this repository on GitHub.
+2. Go to Settings -> Pages.
+3. Under Build and deployment -> Source, select GitHub Actions.
+4. Save the setting.
+5. After the approved pull request is merged into `main`, open the Actions
+   tab and confirm "Deploy Site Ledger to GitHub Pages" succeeds.
+6. The expected site URL is:
+   https://vinoth2917.github.io/site-ledger/
+
+The URL is not live until Pages is enabled and the deployment workflow
+completes successfully. Before testing Google Sign-In, open Firebase
+Console -> Authentication -> Settings -> Authorized domains and add:
+vinoth2917.github.io
+
 STEP 7 — AUTHORIZE YOUR NEW DOMAIN IN FIREBASE
 ------------------------------------
 1. Back in Firebase Console -> Authentication -> Settings tab ->
@@ -157,8 +177,9 @@ per-document format. Existing data is NOT migrated automatically on login.
 1. First publish the updated rules from Step 3. They must include both
    `siteLedgers/{userId}` and `siteLedgerV2/{userId}` plus its subcollections.
    The checked-in `firestore.rules` file contains the same owner-only rules.
-2. Deploy the updated app to a staging URL first and sign in with a test
-   account. Verify the V2 read/write permissions before using a live account.
+2. Deploy the updated app to a staging URL first (do not merge to `main` yet)
+   and sign in with a test account. Verify the V2 read/write permissions before
+   using a live account.
 3. Sign in to the app with the Google account that owns the old ledger.
 4. Open the database migration notice and choose "Back up & migrate database".
 5. The app downloads a JSON backup, copies account and transaction documents
