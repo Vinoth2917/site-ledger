@@ -1375,7 +1375,9 @@ async function saveV2State(userUid,baseInput,localInput,options={}){
     // Keep normal saves atomic. A mass delete/restore that would exceed
     // Firestore's transaction write ceiling must fail without partial writes.
     if(operations.length+1>450){
-      throw new Error('This change affects more than 449 records and was not saved. Export a backup and perform a controlled maintenance migration instead.');
+      const error=new Error('This change affects more than 449 records and was not saved. Export a backup and perform a controlled maintenance migration instead.');
+      error.code='ledger/write-limit';
+      throw error;
     }
     operations.forEach(op=>{
       const collectionRef=op.collection==='accounts'?v2AccountsRef(userUid):v2TransactionsRef(userUid);
@@ -1681,6 +1683,11 @@ async function saveState(options={}){
       if(e?.code==='ledger/migration-required'){
         saveOutcomeByUid[userUid]='error';
         if(currentUser&&currentUser.uid===userUid){setSyncStatus('migration');alert(e.message);}
+        return false;
+      }
+      if(e?.code==='ledger/write-limit'){
+        saveOutcomeByUid[userUid]='error';
+        if(currentUser&&currentUser.uid===userUid){setSyncStatus('error');alert(e.message);}
         return false;
       }
       const canQueue=e&&(e.code==='unavailable'||e.code==='deadline-exceeded'||navigator.onLine===false);
