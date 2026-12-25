@@ -30,20 +30,28 @@ STEP 3 — CREATE THE DATABASE
    rules_version = '2';
    service cloud.firestore {
      match /databases/{database}/documents {
-       // Legacy single-document ledger. Keep this rule so the app can
-       // read and preserve the pre-migration recovery copy.
+       function isOwner(userId) {
+         return request.auth != null && request.auth.uid == userId;
+       }
+
+       function legacyWriteAllowed(userId) {
+         let v2Path = /databases/$(database)/documents/siteLedgerV2/$(userId);
+         // Stop older app versions from changing the source after copying starts.
+         return !exists(v2Path)
+           || !(get(v2Path).data.migrationState in ['copying', 'complete']);
+       }
+
        match /siteLedgers/{userId} {
-         allow read, write: if request.auth != null && request.auth.uid == userId;
+         allow read: if isOwner(userId);
+         allow write: if isOwner(userId) && legacyWriteAllowed(userId);
        }
 
-       // Expanded V2 ledger metadata document.
        match /siteLedgerV2/{userId} {
-         allow read, write: if request.auth != null && request.auth.uid == userId;
+         allow read, write: if isOwner(userId);
        }
 
-       // V2 account and transaction subcollections.
        match /siteLedgerV2/{userId}/{document=**} {
-         allow read, write: if request.auth != null && request.auth.uid == userId;
+         allow read, write: if isOwner(userId);
        }
      }
    }
