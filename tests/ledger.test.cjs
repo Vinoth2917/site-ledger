@@ -236,3 +236,134 @@ test('Firestore size guard rejects a document before the hard service limit', ()
     /approaching Firestore/
   );
 });
+
+
+test('expanded Firestore documents reconstruct the exact legacy ledger', () => {
+  const app = loadApplication();
+  const legacy = baseLinkedState();
+  const accountDocuments = [];
+  for (const section of ['labour', 'material', 'supplier', 'client']) {
+    for (const account of legacy.accounts[section]) {
+      accountDocuments.push({ id: account.id, section, name: account.name });
+    }
+  }
+  const transactionDocuments = legacy.transactions.map(tx => ({ ...tx }));
+  const rebuilt = app.buildV2StateFromDocuments(
+    { profile: legacy.profile, schemaVersion: 2, migrationState: 'complete' },
+    accountDocuments,
+    transactionDocuments
+  );
+  assert.equal(app.ledgerStatesEquivalent(legacy, rebuilt), true);
+  assert.equal(rebuilt.transactions.length, legacy.transactions.length);
+});
+
+test('migration equality is not affected by Firestore document field ordering', () => {
+  const app = loadApplication();
+  const legacy = baseLinkedState();
+  const reordered = JSON.parse(JSON.stringify(legacy));
+  reordered.accounts.material[0] = { name: 'Cement', id: 'material_1' };
+  reordered.transactions[0] = {
+    createdAt: 1,
+    auto: false,
+    linkGroupId: 'group_1',
+    notes: 'test',
+    amount: 41000,
+    type: 'Debit',
+    subLedger: null,
+    accountId: 'material_1',
+    section: 'material',
+    date: '2026-12-25',
+    id: 'primary_1'
+  };
+  assert.equal(app.ledgerStatesEquivalent(legacy, reordered), true);
+});
+
+test('linked transaction groups are planned as atomic Firestore write groups', () => {
+  const app = loadApplication();
+  const remote = baseLinkedState();
+  const next = JSON.parse(JSON.stringify(remote));
+  next.transactions = [];
+  const groups = app.planV2WriteGroups(remote, next);
+  const transactionGroups = groups.filter(group => group.some(op => op.collection === 'transactions'));
+  assert.equal(transactionGroups.length, 1);
+  assert.equal(transactionGroups[0].length, 4);
+  assert.deepEqual(
+    transactionGroups[0].map(op => op.id).sort(),
+    ['client_1', 'engineer_1', 'primary_1', 'supplier_1']
+  );
+});
+
+test('removing a single optional mirror does not schedule deletion of its primary', () => {
+  const app = loadApplication();
+  const remote = baseLinkedState();
+  const next = JSON.parse(JSON.stringify(remote));
+  next.transactions = next.transactions.filter(tx => tx.id !== 'supplier_1');
+  const groups = app.planV2WriteGroups(remote, next);
+  const transactionOps = groups.flat().filter(op => op.collection === 'transactions');
+  assert.deepEqual(transactionOps, [{ collection: 'transactions', id: 'supplier_1', type: 'delete' }]);
+});
+
+test('new account documents are written before transactions that reference them', () => {
+  const app = loadApplication();
+  const remote = {
+    accounts: { labour: [], material: [], supplier: [], client: [] },
+    transactions: [],
+    profile: { name: '', business: '', phone: '', address: '' }
+  };
+  const next = JSON.parse(JSON.stringify(remote));
+  next.accounts.material.push({ id: 'material_new', name: 'New Cement' });
+  next.transactions.push(transaction(
+    'new_material_tx', 'material', 'material_new', null, 'Debit', 1500, 'new_group', false, 1
+  ));
+  const groups = app.planV2WriteGroups(remote, next);
+  const accountIndex = groups.findIndex(group => group.some(op => op.collection === 'accounts'));
+  const transactionIndex = groups.findIndex(group => group.some(op => op.collection === 'transactions'));
+  assert.ok(accountIndex >= 0);
+  assert.ok(transactionIndex > accountIndex);
+});
+
+test('migration writes each linked group in one group and removes stale records', () => {
+  const app = loadApplication();
+  const target = baseLinkedState();
+  const existingAccounts = [
+    { id: 'material_1', section: 'material', name: 'Old Cement' },
+    { id: 'stale_account', section: 'labour', name: 'Removed' }
+  ];
+  const existingTransactions = [
+    ...target.transactions.map(tx => ({ ...tx })),
+    transaction('stale_tx', 'engineer', null, null, 'Debit', 100, 'stale_group', false, 8)
+  ];
+  const groups = app.planV2MigrationGroups(target, existingAccounts, existingTransactions);
+  const staleTxOps = groups.flat().filter(op => op.collection === 'transactions' && op.id === 'stale_tx');
+  const staleAccountOps = groups.flat().filter(op => op.collection === 'accounts' && op.id === 'stale_account');
+  assert.deepEqual(staleTxOps, [{ collection: 'transactions', id: 'stale_tx', type: 'delete' }]);
+  assert.deepEqual(staleAccountOps, [{ collection: 'accounts', id: 'stale_account', type: 'delete' }]);
+  const migratedGroup = groups.find(group => group.length === 4 && group.every(op => op.collection === 'transactions'));
+  assert.ok(migratedGroup, 'all transaction mirrors must be copied in one linked group');
+});
+
+test('large Firestore histories no longer depend on a single root document', () => {
+  const app = loadApplication();
+  const large = {
+    accounts: accounts(),
+    profile: { name: '', business: '', phone: '', address: '' },
+    transactions: []
+  };
+  for (let i = 0; i < 2500; i++) {
+    large.transactions.push(transaction(
+      'tx_' + i,
+      'engineer',
+      null,
+      null,
+      i % 2 ? 'Debit' : 'Credit',
+      100 + (i % 50),
+      'group_' + i,
+      false,
+      i + 1,
+      '2026-12-25'
+    ));
+  }
+  assert.equal(app.normalizeStateShape(large).transactions.length, 2500);
+  assert.equal(app.v2TransactionDocuments(large).length, 2500);
+  assert.doesNotThrow(() => app.assertV2DocumentSizes(large));
+});
