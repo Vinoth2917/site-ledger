@@ -37,8 +37,9 @@ STEP 3 — CREATE THE DATABASE
        function legacyWriteAllowed(userId) {
          let v2Path = /databases/$(database)/documents/siteLedgerV2/$(userId);
          // Stop older app versions from changing the source after copying starts.
-         return !exists(v2Path)
-           || !(get(v2Path).data.migrationState in ['copying', 'complete']);
+         return exists(v2Path)
+           ? !(get(v2Path).data.migrationState in ['copying', 'complete'])
+           : true;
        }
 
        match /siteLedgers/{userId} {
