@@ -225,3 +225,14 @@ test('invalid calendar dates are rejected', () => {
   assert.equal(app.isValidDateString('2026-02-30'), false);
   assert.equal(app.isValidDateString('26-12-2026'), false);
 });
+
+test('Firestore size guard rejects a document before the hard service limit', () => {
+  const app = loadApplication();
+  const belowLimit = { payload: 'x'.repeat(890 * 1024) };
+  const aboveLimit = { payload: 'x'.repeat(901 * 1024) };
+  assert.ok(app.assertFirestoreDocumentSize(belowLimit) < 900 * 1024);
+  assert.throws(
+    () => app.assertFirestoreDocumentSize(aboveLimit),
+    /approaching Firestore/
+  );
+});
