@@ -70,3 +70,19 @@ reading the code.
 After any edit, remember: your Firebase config (the six values near the top
 of the script) needs to already be in the file before you upload it — a
 fresh copy of the file won't have it.
+
+
+## Quality checks
+
+The repository includes a dependency-free Node.js regression suite for financial
+arithmetic, date balances, linked-entry integrity, backup identifier validation,
+and concurrent merge behavior.
+
+Run locally with:
+
+```sh
+node --test tests/ledger.test.cjs
+```
+
+GitHub Actions runs these checks on pushes to `main` and `qa/**`, pull
+requests targeting `main`, and manual workflow dispatches.
