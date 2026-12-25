@@ -1675,6 +1675,7 @@ function setSyncStatus(mode){
   if(mode === 'synced'){ el.textContent = '● synced to your Google account'; el.style.color = '#7FC4B3'; }
   else if(mode === 'offline'){ el.textContent = '● saved locally — will sync when online'; el.style.color = '#D6B56D'; }
   else if(mode === 'error'){ el.textContent = '● sync error — check your internet connection'; el.style.color = '#E39C8D'; }
+  else if(mode === 'migration'){ el.textContent = '● database migration required'; el.style.color = '#D6B56D'; }
   else { el.textContent = '○ connecting…'; el.style.color = '#B9B4A2'; }
 }
 
@@ -2146,6 +2147,18 @@ function render(){
   else if(v.kind === 'all') renderAllEntries();
   else if(v.kind === 'profile') renderProfile();
   else renderAccountPage(v.section, v.accountId, v.subLedger);
+
+  if(storageMode === 'legacy'){
+    const notice = `
+      <div class="integrity-block no-print" style="max-width:none; margin:0 0 16px; padding:14px 16px;">
+        <div class="integrity-title" style="font-size:16px;">Database migration required</div>
+        <p>Your ledger is still stored in the original single-document format. It is readable, but saving is paused until it is copied and verified in expanded storage.</p>
+        <p>The original Firestore document will be kept as a read-only recovery copy. A JSON backup will also be downloaded before migration.</p>
+        <button type="button" onclick="beginLedgerMigration()">Back up &amp; migrate database</button>
+        <button type="button" class="ghost" onclick="downloadBackup()">Download JSON backup</button>
+      </div>`;
+    document.getElementById('mainContent').insertAdjacentHTML('afterbegin', notice);
+  }
 }
 
 
