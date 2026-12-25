@@ -994,7 +994,7 @@ function clearOfflinePending(uid){
 function assertFirestoreDocumentSize(data){
   const bytes = new TextEncoder().encode(JSON.stringify(data)).length;
   if(bytes > FIRESTORE_DOCUMENT_SOFT_LIMIT_BYTES){
-    const error = new Error('This ledger is approaching Firestore’s 1 MiB document-size limit. Download a backup and migrate to expanded transaction storage before adding more entries.');
+    const error = new Error('A Firestore document is approaching the 1 MiB limit. Shorten unusually large notes or fields before saving.');
     error.code = 'ledger/size-limit';
     throw error;
   }
@@ -1311,6 +1311,7 @@ async function initializeV2Ledger(userUid,targetInput){
   await rootRef.set({
     schemaVersion:2,
     migrationState:'copying',
+    profile:target.profile,
     migrationStartedAt:Date.now(),
     legacyBackupPath:'siteLedgers/'+userUid
   },{merge:true});
