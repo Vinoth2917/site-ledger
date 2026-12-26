@@ -50,14 +50,31 @@ Full step-by-step instructions, including the exact security rules to paste
 in, are in **`Firebase_Setup_Guide.txt`** in this repo. Follow it once; after
 that, using the app is just opening the link and signing in.
 
+## Database storage and migration
+
+New ledgers use a scalable Firestore layout: `siteLedgerV2/{uid}` stores small ledger metadata and profile fields, with accounts in `accounts/{accountId}` and individual transactions in `transactions/{transactionId}`. The original `siteLedgers/{uid}` document is retained as a recovery copy after migration.
+
+Existing users see a **Back up & migrate database** action. The app downloads a JSON backup, copies records in bounded batches, reads the new collections back, compares the normalized data, and only then marks V2 as active. If a migration is interrupted, the old ledger remains untouched and the copy can be resumed. Publish the updated rules from `firestore.rules` before deploying this app version or running a migration.
+
+The client currently loads the full transaction collection for summaries and cross-ledger calculations. Per-transaction documents remove the single-document size ceiling, but very large histories will still need query pagination or precomputed summaries to reduce reads and browser memory.
+
 ## Files in this project
 
 | File | Purpose |
 |---|---|
-| `Site_Ledger_App.html` | The entire app — this is the file you host |
-| `Firebase_Setup_Guide.txt` | One-time setup steps for login + database |
-| `PROJECT_NOTES.md` | Full technical write-up of how the app works (for future development, by a human or an AI) |
+| `index.html` | The application — this is the file hosted by GitHub Pages |
+| `firestore.rules` | Owner-only rules for both the legacy and expanded Firestore paths |
+| `Firebase_Setup_Guide.txt` | Firebase setup, rules and migration instructions |
+| `PROJECT_NOTES.md` | Technical write-up of the data model and application behavior |
+| `tests/ledger.test.cjs` | Financial and migration regression tests |
+| `.github/workflows/qa.yml` | Automated regression checks |
 | `README.md` | This file |
+
+## Hosting deployment
+
+The repository also includes a GitHub Pages deployment workflow. After the approved changes are merged to `main`, a push to `main` publishes only `index.html` to GitHub Pages. It does not deploy this QA branch. Before the first deployment, an administrator must open **Settings → Pages → Build and deployment → Source** and choose **GitHub Actions**.
+
+Expected site address for this repository: `https://siteledgersupport16-prog.github.io/site-ledger/`. This URL is not active until Pages is enabled and a successful deployment completes. Add `siteledgersupport16-prog.github.io` to Firebase Authentication's authorized domains before Google Sign-In is tested on the hosted site.
 
 ## Making changes later
 
@@ -70,3 +87,24 @@ reading the code.
 After any edit, remember: your Firebase config (the six values near the top
 of the script) needs to already be in the file before you upload it — a
 fresh copy of the file won't have it.
+
+
+## Quality checks
+
+The repository includes a dependency-free Node.js regression suite for financial
+arithmetic, date balances, linked-entry integrity, backup identifier validation,
+concurrent merge behavior, V2 document round-trips, linked-group batch planning,
+and large-history serialization.
+
+Run the full suite locally with Java JDK 25+ and Node.js 22+:
+
+```sh
+npm install
+npm test
+```
+
+The suite runs the Node regression tests plus Firestore owner-isolation tests
+against the local Firebase Emulator Suite. It never connects to the production
+Firebase project. GitHub Actions runs the ledger, Firestore Emulator, and browser smoke suites
+on pushes to `main` and `qa/**`, and pull requests targeting `main`. The Pages
+workflow deploys only after a push to `main`.

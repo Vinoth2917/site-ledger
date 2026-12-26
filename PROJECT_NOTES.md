@@ -19,8 +19,7 @@ problem completely.
 
 **Stack:** vanilla HTML/CSS/JavaScript (no framework, no build step),
 Firebase Authentication (Google Sign-In) + Firestore (database), SheetJS
-(`xlsx` library, via CDN) for Excel (XLSX) export. Everything lives in one file:
-`Site_Ledger_App.html`.
+(`xlsx` library, via CDN) for Excel (XLSX) export. The browser app lives in `index.html`; Firestore security rules are in `firestore.rules`.
 
 ## Data model
 
@@ -45,11 +44,55 @@ state = {
 }
 ```
 
-Stored as a single Firestore document per user: `siteLedgers/{uid}`.
-Security rules restrict each document to its own owner (`request.auth.uid
-== userId`). One `db.collection('siteLedgers').doc(uid).set(state)` call
-per save — the whole state is overwritten each time (fine at this scale;
-see "Known limitations" below).
+## Firestore storage schemas
+
+### Legacy schema (preserved for recovery)
+
+Older users have one document at `siteLedgers/{uid}` containing the entire
+`state` object. The application reads this document, but online edits are
+paused until the user completes the migration. The migration never deletes
+or overwrites this original document.
+
+### Expanded V2 schema (active for new and migrated users)
+
+- `siteLedgerV2/{uid}`: small metadata document containing `schemaVersion: 2`,
+  `migrationState`, `profile`, timestamps, and a pointer to the preserved
+  legacy backup path.
+- `siteLedgerV2/{uid}/accounts/{accountId}`: one account per document with
+  `id`, `section`, and `name`.
+- `siteLedgerV2/{uid}/transactions/{transactionId}`: one normalized
+  transaction per document, retaining the existing `id`, `date`,
+  `section`, `accountId`, `subLedger`, `type`, `amount`, `notes`,
+  `linkGroupId`, `auto`, and `createdAt` fields.
+
+The account and transaction IDs are the Firestore document IDs. Security
+rules in `firestore.rules` scope both the legacy and V2 paths to the
+authenticated owner UID.
+
+### Migration and write behavior
+
+`beginLedgerMigration()` downloads a JSON backup, reads the legacy document
+from the server, normalizes it, creates/resumes a V2 root marked
+`migrationState: 'copying'`, writes account documents and complete linked
+transaction groups in batches of at most 400 operations, reads all V2
+documents back, compares canonicalized states, and only then changes the
+root to `migrationState: 'complete'`. The source `siteLedgers/{uid}`
+document is retained as a read-only recovery copy for app clients after the
+V2 root enters `copying` (the owner-only rules still permit reads). An interrupted copy can
+be resumed by rerunning the migration action.
+
+New users are initialized directly in V2. The save adapter reads the current
+V2 state, applies the existing three-way merge logic, writes only changed
+account and transaction documents, and keeps all changed mirrors in a
+single batch group. Offline saves remain in local storage and are merged
+into V2 after reconnection; a legacy user with pending offline work is
+migrated using the merged state so those changes are not discarded.
+
+The UI currently loads the full transaction subcollection because summary,
+date opening balances, linked ledger views, and exports require cross-ledger
+history. This removes the single-root-document size ceiling, but not the
+cost of loading a very large history. Query pagination and server-side
+aggregates remain future scaling work.
 
 ## The client account naming convention (important, non-obvious)
 
@@ -183,9 +226,12 @@ that isn't neutralized under `@media print`.
 - Google Sign-In **cannot work on a `file://` page** — it requires a real
   hosted origin. The app is designed to be hosted on GitHub Pages (free,
   no CLI needed — just upload the file and enable Pages in repo settings).
-- The Firebase config object near the top of the script is a placeholder
-  (`apiKey: "YOUR_API_KEY"` etc.) — `FIREBASE_CONFIGURED` checks whether
-  it's been filled in and shows a setup notice if not.
+- The Firebase config object near the top of `index.html` is populated.
+  Its project ID and ownership must be verified in Firebase Console before
+  release; a populated config does not prove live Authentication or
+  Firestore connectivity. `FIREBASE_CONFIGURED` only checks that the API key
+  is not the placeholder value. Do not add private credentials or
+  service-account keys to this client-side application.
 - **Every time this file is rebuilt from scratch** (as opposed to edited
   in place), the real Firebase config is lost and must be manually
   re-pasted before re-hosting. This has happened repeatedly during
@@ -194,22 +240,27 @@ that isn't neutralized under `@media print`.
   change, prefer `str_replace` edits over full rewrites where possible, to
   avoid this — or at minimum, remind whoever is deploying it to re-add
   their config.
-- Firestore free tier (Spark plan): 1 GB storage, 50k reads/day, 20k
-  writes/day — effectively unlimited for one engineer's personal use (each
-  daily-entry save is a handful of writes at most).
+- Firestore usage is subject to the current Spark free quota and service
+  limits. The V2 adapter performs reads across the account and transaction
+  collections, so monitor Firestore usage as history grows. Do not promise
+  unlimited usage; consult current Firebase pricing/quotas before upgrading.
 
 ## Known limitations / deliberate non-goals
 
 - Not formal double-entry accounting (no chart-of-accounts, no trial
   balance, no accrual/cash distinction) — deliberately simplified per the
   engineer's actual needs, not an oversight.
-- No multi-user collaboration — one Firestore document per Google account;
-  two people can't share/edit the same ledger concurrently.
+- No multi-user collaboration or shared project roles — each Google account
+  owns its own ledger. The V2 storage layout does not add team access.
 - No undo beyond the linked-group delete confirmation.
-- The ledger is still stored as one Firestore document, but saves now use a Firestore
-  transaction that merges local additions/deletions with concurrent remote changes.
-  A transaction-per-record schema would still be preferable for very large volumes
-  or complex multi-user collaboration.
+- V2 still loads the full transaction collection into the browser for
+  calculations and reports. For very large histories, add pagination,
+  date/section query indexes, and server-side rollups before claiming
+  high-volume scalability.
+- Firestore batched operations are committed in groups; transaction mirrors
+  are grouped so linked copies are not intentionally split across batches.
+  A failed multi-batch account deletion should be reloaded and reconciled
+  before retrying.
 
 ## If extending this project
 

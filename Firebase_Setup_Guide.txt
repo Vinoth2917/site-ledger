@@ -1,8 +1,10 @@
 SITE LEDGER — FIREBASE SETUP GUIDE (Google Login + Cloud Sync)
 =================================================================
 One-time setup, about 15-20 minutes. You'll need a free Google account.
-Nothing here costs money — Firebase's free "Spark" plan comfortably
-covers one engineer's personal ledger for years.
+GitHub Pages can host this static app for free on a public repository.
+Firebase has a no-cost Spark quota, but usage limits apply and charges may
+apply if you upgrade or use paid services. Check current Firebase pricing
+before relying on a particular usage level.
 
 STEP 1 — CREATE A FIREBASE PROJECT
 ------------------------------------
@@ -28,8 +30,29 @@ STEP 3 — CREATE THE DATABASE
    rules_version = '2';
    service cloud.firestore {
      match /databases/{database}/documents {
+       function isOwner(userId) {
+         return request.auth != null && request.auth.uid == userId;
+       }
+
+       function legacyWriteAllowed(userId) {
+         let v2Path = /databases/$(database)/documents/siteLedgerV2/$(userId);
+         // Stop older app versions from changing the source after copying starts.
+         return exists(v2Path)
+           ? !(get(v2Path).data.migrationState in ['copying', 'complete'])
+           : true;
+       }
+
        match /siteLedgers/{userId} {
-         allow read, write: if request.auth != null && request.auth.uid == userId;
+         allow read: if isOwner(userId);
+         allow write: if isOwner(userId) && legacyWriteAllowed(userId);
+       }
+
+       match /siteLedgerV2/{userId} {
+         allow read, write: if isOwner(userId);
+       }
+
+       match /siteLedgerV2/{userId}/{document=**} {
+         allow read, write: if isOwner(userId);
        }
      }
    }
@@ -59,7 +82,7 @@ STEP 4 — REGISTER A WEB APP & GET YOUR CONFIG
 
 STEP 5 — PASTE YOUR CONFIG INTO THE APP
 ------------------------------------
-1. Open Site_Ledger_App.html in a text editor (Notepad, TextEdit,
+1. Open index.html in a text editor (Notepad, TextEdit,
    VS Code — anything that edits plain text).
 2. Find this block near the top of the <script> section:
 
@@ -83,7 +106,7 @@ easiest free option is GitHub Pages:
 2. Click "+" (top right) -> "New repository". Name it e.g.
    "site-ledger" -> tick "Public" -> Create repository.
 3. Click "Add file" -> "Upload files" -> drag in your edited
-   Site_Ledger_App.html -> rename it to "index.html" during upload
+   index.html -> rename it to "index.html" during upload
    (or after) -> Commit changes.
 4. Go to the repository's Settings tab -> "Pages" (left sidebar).
 5. Under "Branch", choose "main" -> Save.
@@ -91,6 +114,26 @@ easiest free option is GitHub Pages:
    https://YOUR-USERNAME.github.io/site-ledger/
    That's your app's permanent address. Bookmark it, and on your
    phone use "Add to Home Screen" so it opens like an app icon.
+
+STEP 6A — ENABLE AUTOMATIC GITHUB PAGES DEPLOYMENT
+------------------------------------------------------
+This repository includes a GitHub Actions workflow that publishes only
+`index.html` after an approved change is merged into `main`. The QA
+branch is not deployed.
+
+1. Open this repository on GitHub.
+2. Go to Settings -> Pages.
+3. Under Build and deployment -> Source, select GitHub Actions.
+4. Save the setting.
+5. After the approved pull request is merged into `main`, open the Actions
+   tab and confirm "Deploy Site Ledger to GitHub Pages" succeeds.
+6. The expected site URL is:
+   https://siteledgersupport16-prog.github.io/site-ledger/
+
+The URL is not live until Pages is enabled and the deployment workflow
+completes successfully. Before testing Google Sign-In, open Firebase
+Console -> Authentication -> Settings -> Authorized domains and add:
+siteledgersupport16-prog.github.io
 
 STEP 7 — AUTHORIZE YOUR NEW DOMAIN IN FIREBASE
 ------------------------------------
@@ -107,6 +150,58 @@ STEP 8 — TEST IT
 3. Add a client, log an entry. Then open the same URL on your phone
    and sign in with the same Google account — the same data should
    appear within a second or two.
+
+
+STEP 8A — VALIDATE FIRESTORE SECURITY RULES LOCALLY
+------------------------------------------------------
+Before publishing rules, the repository's GitHub Actions workflow runs
+Firestore Security Rules tests against the local Firebase Emulator Suite.
+These tests verify that an owner can access their own legacy and V2 records,
+while unauthenticated users and other user IDs are denied.
+
+To run these tests on your own computer:
+1. Install Node.js 22 or newer and Java JDK 25 or newer.
+2. In the repository folder, run: npm install
+3. Run: npm test
+4. Confirm both the ledger regression suite and Firestore rules suite pass.
+
+These tests use a demo emulator project and do not access live Firebase data.
+Passing them does not publish the rules to your Firebase project; you still
+must publish the rules in Firebase Console before migrating live data.
+
+STEP 9 — MIGRATE AN EXISTING LEDGER TO EXPANDED STORAGE
+--------------------------------------------------------
+The current app supports both the old single-document format and the new
+per-document format. Existing data is NOT migrated automatically on login.
+
+1. First publish the updated rules from Step 3. They must include both
+   `siteLedgers/{userId}` and `siteLedgerV2/{userId}` plus its subcollections.
+   The checked-in `firestore.rules` file contains the same owner-only rules.
+2. Deploy the updated app to a staging URL first (do not merge to `main` yet)
+   and sign in with a test account. Verify the V2 read/write permissions before
+   using a live account.
+3. Sign in to the app with the Google account that owns the old ledger.
+4. Open the database migration notice and choose "Back up & migrate database".
+5. The app downloads a JSON backup, copies account and transaction documents
+   in bounded batches, reads the V2 collections back, and verifies the records.
+6. The app switches to V2 only after verification. The original
+   `siteLedgers/{uid}` document is deliberately retained and is not deleted.
+7. Keep the downloaded JSON file and original Firestore document until you
+   have checked the Summary, each account, All Entries, and XLSX/PDF reports.
+
+If a migration is interrupted, the V2 root remains marked as "copying";
+the original legacy document is still available and the migration can be
+re-run. Do not manually delete either collection to try to repair a failed
+migration. Export a fresh JSON backup and investigate first.
+
+New users are initialized directly in V2. An existing legacy user must
+complete migration before online edits are accepted. Offline edits are
+queued locally and are merged into V2 when connectivity returns.
+
+IMPORTANT: The app currently reads the transaction subcollection into the
+browser for summary and linked-ledger calculations. V2 removes the Firestore
+single-document size ceiling, but does not yet implement paginated history
+or server-side reporting for very large ledgers.
 
 TROUBLESHOOTING
 ------------------------------------
