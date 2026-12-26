@@ -1,0 +1,3277 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Site Ledger</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Zilla+Slab:wght@500;700&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/firebase/9.23.0/firebase-app-compat.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/firebase/9.23.0/firebase-auth-compat.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/firebase/9.23.0/firebase-firestore-compat.js"></script>
+<style>
+  :root{
+    --ink:#16243A;
+    --ink-soft:#2A3B54;
+    --paper:#F3F4F0;
+    --paper-raised:#FFFFFF;
+    --line:#DBD8CC;
+    --line-strong:#C7C3B4;
+    --credit:#2B6F62;
+    --debit:#8B3A2E;
+    --accent:#C1512A;
+    --accent-dark:#A5441F;
+    --muted:#6B6558;
+    --danger:#8B3A2E;
+    --link:#4A6FA5;
+    --radius:3px;
+  }
+  *{box-sizing:border-box;}
+  body{
+    margin:0;
+    background:var(--paper);
+    color:var(--ink);
+    font-family:'IBM Plex Sans', sans-serif;
+    -webkit-font-smoothing:antialiased;
+  }
+  ::selection{ background: var(--accent); color:#fff; }
+
+  /* ---------- Header ---------- */
+  header.topbar{
+    background:var(--ink);
+    color:#EDEBE3;
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+    padding:14px 24px;
+    flex-wrap:wrap;
+    gap:12px;
+    border-bottom:3px solid var(--accent);
+  }
+  .brand{ display:flex; align-items:baseline; gap:10px; flex-wrap:wrap; }
+  .brand .mark{ font-family:'Zilla Slab', serif; font-weight:700; font-size:22px; letter-spacing:0.3px; }
+  .brand .sub{ font-family:'IBM Plex Mono', monospace; font-size:11px; color:#B9B4A2; letter-spacing:0.5px; }
+  .stats{ display:flex; gap:26px; }
+  .stat{ text-align:right; }
+  .stat .label{ font-size:10.5px; color:#B9B4A2; letter-spacing:0.4px; }
+  .stat .value{ font-family:'IBM Plex Mono', monospace; font-size:19px; font-weight:600; }
+  .stat.credit .value{ color:#7FC4B3; }
+  .stat.debit .value{ color:#E39C8D; }
+  .stat.balance .value{ color:#F3F4F0; }
+
+  .user-badge{ display:flex; align-items:center; gap:8px; margin-left:16px; }
+  .user-badge img{ width:26px; height:26px; border-radius:50%; }
+  .user-badge .uname{ font-size:12px; color:#EDEBE3; max-width:130px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .user-badge button{ background:transparent; border:1px solid #4A5A72; color:#B9B4A2; padding:4px 10px; font-size:11.5px; font-weight:500; }
+  .user-badge button:hover{ background:#22314A; color:#EDEBE3; }
+
+  /* ---------- Sign-in gate ---------- */
+  #signInGate{
+    position:fixed; inset:0; background:var(--ink); color:#F3F4F0;
+    display:none; flex-direction:column; align-items:center; justify-content:center;
+    z-index:1000; text-align:center; padding:24px;
+  }
+  #signInGate .mark{ font-family:'Zilla Slab', serif; font-size:34px; font-weight:700; margin-bottom:4px; }
+  #signInGate .sub{ font-family:'IBM Plex Mono', monospace; font-size:12px; color:#B9B4A2; letter-spacing:0.5px; margin-bottom:34px; }
+  button.google-btn{
+    background:#fff !important; color:#3c4043 !important; border:1px solid #dadce0 !important;
+    padding:11px 22px; display:inline-flex; align-items:center; gap:10px; font-weight:600;
+    border-radius:4px; font-size:14px;
+  }
+  button.google-btn:hover{ background:#f7f7f7 !important; }
+  #setupNotice{
+    display:none; max-width:440px; margin-top:28px; font-size:12.5px; line-height:1.5;
+    color:#E8B7AA; background:rgba(139,58,46,0.18); border:1px solid #8B3A2E;
+    padding:14px 16px; border-radius:4px; text-align:left;
+  }
+  #setupNotice code{ background:rgba(255,255,255,0.1); padding:1px 5px; border-radius:3px; }
+
+  /* ---------- Layout ---------- */
+  .shell{ display:flex; min-height:calc(100vh - 68px); }
+  nav.sidebar{
+    width:260px; flex-shrink:0; background:#ECEAE2; border-right:1px solid var(--line);
+    padding:12px 0 20px; display:flex; flex-direction:column; overflow-y:auto;
+  }
+  .nav-item{
+    display:flex; align-items:center; justify-content:space-between;
+    padding:9px 18px; cursor:pointer; border-left:3px solid transparent; font-size:14px;
+  }
+  .nav-item:hover{ background:#E3E0D5; }
+  .nav-item.active{ border-left:3px solid var(--accent); background:var(--paper); font-weight:600; }
+  .nav-item .bal{ font-family:'IBM Plex Mono', monospace; font-size:12px; }
+  .nav-item .bal.pos{ color:var(--credit); }
+  .nav-item .bal.neg{ color:var(--debit); }
+  .nav-top{ border-bottom:1px solid var(--line); padding-bottom:8px; margin-bottom:8px; }
+
+  .section-group{ border-bottom:1px solid var(--line); }
+  .section-group > summary.section-head{
+    display:flex; align-items:center; justify-content:space-between;
+    padding:11px 18px; cursor:pointer; font-size:11.5px; font-weight:700;
+    letter-spacing:0.4px; color:var(--ink-soft); list-style:none;
+  }
+  .section-group > summary.section-head::-webkit-details-marker{ display:none; }
+  .section-group > summary.section-head:hover{ background:#E3E0D5; }
+  .section-head .caret{ font-size:10px; color:var(--muted); transition:transform .15s; display:inline-block; }
+  .section-group[open] > summary.section-head .caret{ transform:rotate(90deg); }
+  .section-body{ padding-bottom:6px; }
+  .section-body .nav-item{ padding-left:28px; font-size:13.5px; }
+  .add-account-row{ padding:6px 18px 10px 28px; display:flex; gap:6px; }
+  .add-account-row input{ flex:1; font-size:12.5px; padding:6px 8px; min-width:0; }
+  .add-account-row button{ padding:6px 9px; font-size:12px; }
+
+  main.content{ flex:1; width:100%; min-width:0; padding:28px 32px 60px; max-width:1400px; overflow-x:auto; }
+
+  /* ---------- Form controls ---------- */
+  input, select{
+    font-family:'IBM Plex Sans', sans-serif; font-size:14px; padding:8px 10px;
+    border:1px solid var(--line-strong); border-radius:var(--radius);
+    background:var(--paper-raised); color:var(--ink);
+  }
+  input:focus, select:focus{ outline:2px solid var(--accent); outline-offset:1px; border-color:var(--accent); }
+  button{
+    font-family:'IBM Plex Sans', sans-serif; font-size:13.5px; font-weight:600;
+    padding:8px 14px; border-radius:var(--radius); border:1px solid var(--accent);
+    background:var(--accent); color:#fff; cursor:pointer; letter-spacing:0.2px;
+  }
+  button:hover{ background:var(--accent-dark); border-color:var(--accent-dark); }
+  button:disabled{ opacity:.6; cursor:not-allowed; }
+  .period-note{ font-size:11.5px; color:var(--muted); margin:-10px 0 18px; line-height:1.5; }
+  button.ghost{ background:transparent; color:var(--ink); border:1px solid var(--line-strong); }
+  button.ghost:hover{ background:#EAE7DC; }
+  button.small{ padding:5px 9px; font-size:12px; }
+
+  /* ---------- Page header / balance ---------- */
+  .page-header{
+    display:flex; align-items:baseline; justify-content:space-between;
+    border-bottom:2px solid var(--ink); padding-bottom:10px; margin-bottom:20px; flex-wrap:wrap; gap:10px;
+  }
+  .page-header h1{ font-family:'Zilla Slab', serif; font-size:27px; margin:0; font-weight:700; }
+  .page-balance{ font-family:'IBM Plex Mono', monospace; font-size:21px; font-weight:600; }
+  .page-balance.pos{ color:var(--credit); }
+  .page-balance.neg{ color:var(--debit); }
+  .page-balance .tag{ display:block; font-size:10.5px; font-family:'IBM Plex Sans', sans-serif; color:var(--muted); font-weight:500; letter-spacing:0.3px; }
+  .page-stats{ display:flex; gap:28px; flex-wrap:wrap; margin-bottom:22px; }
+  .page-stat{ text-align:left; }
+  .page-stat .label{ font-size:10.5px; color:var(--muted); letter-spacing:0.4px; }
+  .page-stat .value{ font-family:'IBM Plex Mono', monospace; font-size:20px; font-weight:600; }
+  .page-stat.credit .value{ color:var(--credit); }
+  .page-stat.debit .value{ color:var(--debit); }
+  .page-stat.balance .value.pos{ color:var(--credit); }
+  .page-stat.balance .value.neg{ color:var(--debit); }
+
+  .subledger-tabs{ display:flex; gap:4px; margin-bottom:18px; }
+  .subledger-tabs button{
+    background:var(--paper-raised); color:var(--ink); border:1px solid var(--line-strong);
+  }
+  .subledger-tabs button.active{ background:var(--ink); color:#fff; border-color:var(--ink); }
+
+  h1.page-title{
+    font-family:'Zilla Slab', serif; font-size:26px; font-weight:700; margin:0 0 18px;
+    border-bottom:2px solid var(--ink); padding-bottom:10px;
+  }
+
+  /* ---------- Daily entry form ---------- */
+  .entry-form{ background:var(--paper-raised); border:1px solid var(--line); border-radius:var(--radius); padding:18px 20px; margin-bottom:26px; max-width:720px; }
+  .entry-form .row{ display:flex; gap:14px; flex-wrap:wrap; align-items:flex-end; margin-bottom:14px; }
+  .field{ display:flex; flex-direction:column; gap:5px; }
+  .field label{ font-size:11px; color:var(--muted); letter-spacing:0.2px; }
+  .type-toggle{ display:flex; border:1px solid var(--line-strong); border-radius:var(--radius); overflow:hidden; }
+  .type-toggle button{ border:none; border-radius:0; background:var(--paper-raised); color:var(--ink); padding:8px 16px; font-weight:600; }
+  .type-toggle button.active.credit{ background:var(--credit); color:#fff; }
+  .type-toggle button.active.debit{ background:var(--debit); color:#fff; }
+  .link-box{
+    background:#F1EFE6; border:1px dashed var(--line-strong); border-radius:var(--radius);
+    padding:12px 14px; margin-top:6px;
+  }
+  .link-box .link-title{ font-size:11.5px; color:var(--muted); font-weight:600; margin-bottom:8px; letter-spacing:0.2px; }
+
+  /* ---------- Ledger table ---------- */
+  table.ledger{ width:100%; min-width:720px; border-collapse:collapse; font-size:13.5px; }
+  table.ledger thead th{ text-align:left; font-size:10.5px; letter-spacing:0.3px; color:var(--muted); border-bottom:1px solid var(--ink); padding:6px 8px; }
+  table.ledger tbody td{ padding:8px 8px; border-bottom:1px solid var(--line); vertical-align:top; }
+  table.ledger tbody tr:hover{ background:#EFEDE4; }
+  td.num, th.num{ text-align:right; font-family:'IBM Plex Mono', monospace; }
+  td.date, th.date{ font-family:'IBM Plex Mono', monospace; white-space:nowrap; }
+  .pill{ display:inline-block; padding:2px 8px; border-radius:20px; font-size:11px; font-weight:600; }
+  .pill.credit{ background:#DEEEE9; color:var(--credit); }
+  .pill.debit{ background:#F1DFDA; color:var(--debit); }
+  .link-tag{ display:inline-block; font-size:10.5px; color:var(--link); margin-left:6px; }
+  .del-btn{ background:none; border:none; color:var(--muted); font-size:15px; cursor:pointer; padding:0 4px; }
+  .del-btn:hover{ color:var(--debit); }
+
+  .empty-state{ border:1px dashed var(--line-strong); border-radius:var(--radius); padding:36px 20px; text-align:center; color:var(--muted); }
+  .integrity-sidebar{padding:14px 16px; color:#7A2E24; display:flex; flex-direction:column; gap:4px; font-size:11.5px;}
+  .integrity-sidebar strong{font-size:12px;}
+  .integrity-block{ background:#FFF6F3; border:1px solid #D8A79B; border-left:4px solid var(--debit); padding:22px 24px; max-width:760px; border-radius:4px; margin-top:20px; }
+  .integrity-title{ font-family:'Zilla Slab',serif; font-size:21px; font-weight:700; margin-bottom:8px; color:var(--ink); }
+  .integrity-block p{ margin:7px 0; color:var(--muted); line-height:1.5; }
+
+  .summary-actions{ display:flex; gap:10px; margin-bottom:18px; flex-wrap:wrap; }
+  tr.grand-total td{ font-weight:700; border-top:2px solid var(--ink); border-bottom:none; }
+  h2.section-title{ font-family:'Zilla Slab', serif; font-size:18px; font-weight:700; margin:28px 0 10px; }
+  h2.section-title:first-of-type{ margin-top:6px; }
+
+  .profile-form{ background:var(--paper-raised); border:1px solid var(--line); border-radius:var(--radius); padding:20px; max-width:460px; }
+  .profile-form .field{ margin-bottom:14px; }
+  .profile-form label{ font-size:11px; color:var(--muted); letter-spacing:0.2px; }
+  .profile-form input{ width:100%; margin-top:4px; }
+
+  /* ---------- Print letterhead ---------- */
+  .print-only{ display:none; }
+  #printArea{ display:none; }
+  @media print{
+    header.topbar, nav.sidebar, .shell, .no-print, .excel-ribbon, .sheet-tabs, .bottom-statusbar{ display:none !important; }
+    body{ background:#fff; }
+    main.content{ padding:0; max-width:none; }
+    #mainContent{ display:none; }
+    #printArea{ display:block; }
+    .print-only{ display:block; }
+    .print-letterhead{ border-bottom:2px solid #16243A; padding-bottom:10px; margin-bottom:18px; }
+    .print-letterhead .biz{ font-family:'Zilla Slab', serif; font-size:22px; font-weight:700; }
+    .print-letterhead .meta{ font-size:12px; color:#555; margin-top:2px; }
+    .print-letterhead .meta-date{ float:right; font-size:12px; color:#555; }
+    table.ledger{ font-size:12px; }
+  }
+
+  @media (max-width: 780px){
+    .shell{ flex-direction:column; }
+    nav.sidebar{ width:100%; max-height:260px; }
+    main.content{ padding:18px; }
+    .stats{ gap:14px; }
+  }
+
+
+  /* ==========================================================
+     Excel-style workbook UI
+     ========================================================== */
+  :root{
+    --excel-green:#217346;
+    --excel-green-dark:#185C37;
+    --excel-green-light:#EAF4EE;
+    --excel-grid:#D9E2DD;
+    --excel-header:#E2EFDA;
+    --excel-selection:#C6E0B4;
+    --excel-text:#1F1F1F;
+    --excel-paper:#FFFFFF;
+    --excel-muted:#68746E;
+  }
+  body{ background:#F2F2F2; color:var(--excel-text); font-family:'IBM Plex Sans',sans-serif; }
+  header.topbar{
+    background:var(--excel-green-dark);
+    border-bottom:0;
+    padding:7px 12px;
+    min-height:44px;
+    gap:10px;
+  }
+  .brand{ gap:8px; }
+  .brand .mark{ font-family:'IBM Plex Sans',sans-serif; font-size:16px; font-weight:600; letter-spacing:0; color:#fff; }
+  .brand .sub{ font-family:'IBM Plex Sans',sans-serif; font-size:10px; color:#D9EEE2; letter-spacing:.2px; }
+  .stats{ gap:18px; }
+  .stat .label{ color:#CFE4D7; font-size:9.5px; }
+  .stat .value{ font-size:15px; }
+  .stat.credit .value{ color:#B7E0C7; }
+  .stat.debit .value{ color:#FFD0C8; }
+  .stat.balance .value{ color:#fff; }
+  .user-badge{ margin-left:8px; }
+  .user-badge .uname{ color:#fff; }
+  .user-badge button{ color:#D9EEE2; border-color:#4E8A69; padding:3px 9px; }
+  .user-badge button:hover{ background:#2C7B50; color:#fff; }
+
+  .excel-ribbon{
+    background:#fff;
+    border-bottom:1px solid #C8D2CC;
+    box-shadow:0 1px 2px rgba(0,0,0,.04);
+  }
+  .excel-ribbon-row{ display:flex; align-items:center; gap:2px; padding:4px 10px; flex-wrap:wrap; }
+  .excel-ribbon-tabs{ border-bottom:1px solid #D9DFDB; padding-left:10px; }
+  .excel-ribbon-tabs button{
+    background:transparent; color:#2F3B35; border:0; border-bottom:2px solid transparent;
+    border-radius:0; padding:8px 14px; font-size:12px; font-weight:500;
+  }
+  .excel-ribbon-tabs button:hover{ background:#F1F5F2; border-color:#B7C8BC; }
+  .excel-ribbon-tabs button.active{ color:var(--excel-green-dark); border-bottom-color:var(--excel-green); font-weight:600; background:#F5F8F6; }
+  .excel-tool{
+    background:#fff; color:#2F3B35; border:1px solid transparent; border-radius:3px;
+    padding:7px 10px; font-size:12px; font-weight:500; display:inline-flex; align-items:center; gap:6px;
+  }
+  .excel-tool:hover{ background:#F1F5F2; border-color:#CFD9D2; }
+  .excel-tool.primary{ background:var(--excel-green); color:#fff; border-color:var(--excel-green); }
+  .excel-tool.primary:hover{ background:var(--excel-green-dark); border-color:var(--excel-green-dark); }
+  .excel-ribbon-sep{ width:1px; height:30px; background:#D8DED9; margin:0 5px; }
+  .excel-group{ display:flex; align-items:center; gap:3px; padding-right:8px; }
+  .excel-group-title{ font-size:9px; color:#77827C; align-self:flex-end; padding:0 4px 1px; letter-spacing:.3px; text-transform:uppercase; }
+  .formula-bar{ display:flex; align-items:center; gap:6px; padding:5px 10px; background:#F6F8F6; border-top:1px solid #EFF2F0; }
+  .name-box{
+    width:190px; min-height:29px; display:flex; align-items:center; padding:5px 8px;
+    border:1px solid #BFC9C3; background:#fff; font-family:'IBM Plex Mono',monospace; font-size:11px; color:#3B4740;
+  }
+  .fx-box{ width:34px; min-height:29px; display:flex; align-items:center; justify-content:center; border:1px solid #BFC9C3; background:#fff; color:var(--excel-green-dark); font-weight:700; }
+  .formula-value{ flex:1; min-height:29px; border:1px solid #BFC9C3; background:#fff; display:flex; align-items:center; padding:5px 9px; font-size:12px; color:#3A433E; }
+
+  .shell{ display:flex; min-height:calc(100vh - 170px); background:#F2F2F2; }
+  nav.sidebar{
+    width:230px; background:#F7F8F7; border-right:1px solid #CBD5CF; padding:0; box-shadow:none;
+  }
+  .workbook-pane-title{
+    height:34px; display:flex; align-items:center; justify-content:space-between; padding:0 12px;
+    background:#EFF3F0; border-bottom:1px solid #D5DDD8; font-size:10px; font-weight:700; color:#4B5A52; letter-spacing:.5px;
+  }
+  .workbook-pane-title span:last-child{ font-weight:400; color:#7C8781; letter-spacing:0; }
+  .nav-top{ padding:6px 0; margin:0; border-bottom:1px solid #D8DED9; }
+  .nav-item{ padding:7px 11px; font-size:12.5px; border-left:3px solid transparent; }
+  .nav-item:hover{ background:#EDF3EF; }
+  .nav-item.active{ border-left-color:var(--excel-green); background:var(--excel-green-light); font-weight:600; color:var(--excel-green-dark); }
+  .section-group{ border-bottom:1px solid #D8DED9; }
+  .section-group > summary.section-head{ padding:8px 12px; font-size:10.5px; background:#F0F3F1; color:#4E5B54; }
+  .section-group > summary.section-head:hover{ background:#E8EEE9; }
+  .section-body .nav-item{ padding-left:25px; font-size:12px; }
+  .add-account-row{ padding:6px 12px 8px 25px; }
+  .add-account-row input{ border:1px solid #C6D0CA; background:#fff; font-size:11.5px; }
+  .add-account-row button{ background:var(--excel-green); border-color:var(--excel-green); }
+  .add-account-row button:hover{ background:var(--excel-green-dark); }
+  main.content{
+    flex:1; width:100%; max-width:none; min-width:0; padding:16px 18px 30px; overflow:auto;
+    background-color:#fff;
+    background-image:linear-gradient(to right, rgba(226,231,227,.65) 1px, transparent 1px),linear-gradient(to bottom, rgba(226,231,227,.65) 1px, transparent 1px);
+    background-size:24px 24px;
+  }
+  #mainContent > *{ max-width:1420px; }
+  h1.page-title, .page-header{
+    font-family:'IBM Plex Sans',sans-serif; font-size:19px; font-weight:600; color:#26332C;
+    border-bottom:1px solid #8FA59A; padding:0 0 8px; margin:0 0 14px; background:rgba(255,255,255,.93);
+  }
+  .page-header h1{ font-family:'IBM Plex Sans',sans-serif; font-size:19px; font-weight:600; }
+  .page-stats{ gap:14px; margin-bottom:14px; }
+  .page-stat{ background:#fff; border:1px solid #D1D9D4; padding:7px 10px; min-width:130px; }
+  .page-stat .label{ font-size:9px; }
+  .page-stat .value{ font-size:17px; }
+  .summary-actions{ gap:5px; margin-bottom:12px; }
+  button{ border-radius:2px; background:var(--excel-green); border-color:var(--excel-green); font-size:12px; padding:6px 10px; }
+  button:hover{ background:var(--excel-green-dark); border-color:var(--excel-green-dark); }
+  button.ghost{ background:#fff; color:#2F3B35; border-color:#BFC9C3; }
+  button.ghost:hover{ background:#EDF3EF; border-color:#9EB2A4; }
+  input, select{ border-radius:1px; border-color:#BFC9C3; font-size:12px; padding:6px 8px; }
+  input:focus, select:focus{ outline:1px solid var(--excel-green); outline-offset:0; border-color:var(--excel-green); }
+
+  .entry-form{
+    max-width:none; width:100%; background:#fff; border:1px solid #CBD5CF; border-radius:0; padding:0; margin-bottom:10px;
+    box-shadow:0 1px 1px rgba(0,0,0,.02);
+  }
+  .entry-form > div:first-child{
+    background:#E2EFDA !important; border-bottom:1px solid #B7C8A7; padding:7px 10px !important;
+    color:#2E4A36; font-family:'IBM Plex Sans',sans-serif !important; font-size:12px !important; font-weight:600 !important;
+  }
+  .entry-form .row{ padding:9px 10px; margin-bottom:0; gap:8px; }
+  .entry-form .field label{ font-size:9.5px; text-transform:uppercase; color:#65736B; letter-spacing:.4px; }
+  .entry-form .field input, .entry-form .field select{ background:#fff; min-height:30px; }
+  .link-box{ background:#F8FBF9; border:1px dashed #B7C8BD; border-radius:0; margin:4px 10px 10px; }
+  .type-toggle{ border-radius:1px; }
+  .type-toggle button{ background:#fff; color:#37443D; padding:6px 11px; }
+  .type-toggle button.active.credit{ background:#2B6F62; }
+  .type-toggle button.active.debit{ background:#8B3A2E; }
+
+  .table-wrap{ width:100%; overflow:auto; border:1px solid #C9D3CD; background:#fff; }
+  table.ledger{ width:100%; min-width:760px; border-collapse:separate; border-spacing:0; font-size:12px; background:#fff; }
+  table.ledger thead th{
+    position:sticky; top:0; z-index:2; background:#EAF0EC; color:#405148; border-right:1px solid #CBD5CF; border-bottom:1px solid #AEBBB3;
+    padding:6px 8px; font-size:10px; text-transform:uppercase; letter-spacing:.35px;
+  }
+  table.ledger tbody td{ padding:6px 8px; border-right:1px solid #E0E6E2; border-bottom:1px solid #E0E6E2; vertical-align:top; background:#fff; }
+  table.ledger tbody tr:nth-child(even) td{ background:#FBFCFB; }
+  table.ledger tbody tr:hover td{ background:#F0F7F2; }
+  table.ledger td:last-child, table.ledger th:last-child{ border-right:0; }
+  tr.grand-total td{ background:#F2F6F3 !important; border-top:2px solid #90A99A; font-weight:700; }
+  .pill{ border-radius:2px; padding:2px 6px; font-size:10px; }
+  .empty-state{ border:1px dashed #BFC9C3; border-radius:0; padding:30px 20px; background:#fff; }
+
+  .all-entries-toolbar{
+    display:flex; align-items:center; gap:10px; flex-wrap:wrap; padding:8px 10px;
+    background:#F0F4F1; border:1px solid #C9D3CD; border-bottom:0;
+  }
+  .all-entries-toolbar .filter-note{ font-size:10.5px; color:#68756D; margin-left:4px; }
+  .all-entry-dates{ display:flex; flex-direction:column; gap:8px; }
+  details.all-entry-date{ border:1px solid #C7D1CB; background:#fff; }
+  details.all-entry-date > summary{
+    list-style:none; display:flex; align-items:center; gap:8px; min-height:40px;
+    padding:6px 9px; cursor:pointer; user-select:none; background:#EAF0EC;
+    border-bottom:1px solid #C7D1CB;
+  }
+  details.all-entry-date > summary::-webkit-details-marker{ display:none; }
+  details.all-entry-date:not([open]) > summary{ border-bottom:0; }
+  details.all-entry-date > summary:hover{ background:#E2ECE6; }
+  .all-entry-date-caret{ width:16px; font-size:11px; color:#66756C; transition:transform .15s; }
+  details.all-entry-date[open] .all-entry-date-caret{ transform:rotate(90deg); }
+  .all-entry-date-title{ font-weight:700; font-size:12px; color:#2E4137; letter-spacing:.15px; }
+  .all-entry-date-meta{ font-size:10.5px; color:#6B776F; margin-left:4px; }
+  .all-entry-date-totals{ margin-left:auto; display:flex; align-items:center; gap:12px; font-family:'IBM Plex Mono',monospace; font-size:10.5px; font-weight:600; }
+  .all-entry-date-credit{ color:var(--credit); }
+  .all-entry-date-debit{ color:var(--debit); }
+  .all-entry-date-net{ color:var(--ink); }
+  .all-entry-date-actions{ display:flex; gap:4px; margin-left:8px; }
+  .all-entry-date-actions button{ padding:4px 8px; font-size:10.5px; }
+  .all-entry-date-body{ padding:8px; background:#fff; }
+  .all-entry-date-body .table-wrap{ border:0; }
+  .all-entry-date-empty{ padding:18px 12px; border:1px dashed #C7D1CB; color:#738078; font-size:11.5px; background:#FBFCFB; }
+  .account-date-groups{ display:flex; flex-direction:column; gap:8px; }
+  details.account-date-group{ border:1px solid #C7D1CB; background:#fff; }
+  details.account-date-group > summary{
+    list-style:none; display:flex; align-items:center; gap:8px; min-height:40px;
+    padding:6px 9px; cursor:pointer; user-select:none; background:#EAF0EC;
+    border-bottom:1px solid #C7D1CB;
+  }
+  details.account-date-group > summary::-webkit-details-marker{ display:none; }
+  details.account-date-group:not([open]) > summary{ border-bottom:0; }
+  details.account-date-group > summary:hover{ background:#E2ECE6; }
+  .account-date-caret{ width:16px; font-size:11px; color:#66756C; transition:transform .15s; }
+  details.account-date-group[open] .account-date-caret{ transform:rotate(90deg); }
+  .account-date-title{ font-weight:700; font-size:12px; color:#2E4137; letter-spacing:.15px; }
+  .account-date-meta{ font-size:10.5px; color:#6B776F; margin-left:4px; }
+  .account-date-totals{ margin-left:auto; display:flex; align-items:center; gap:12px; font-family:'IBM Plex Mono',monospace; font-size:10.5px; font-weight:600; }
+  .account-date-credit{ color:var(--credit); }
+  .account-date-debit{ color:var(--debit); }
+  .account-date-net-credit{ color:var(--credit); }
+  .account-date-net-debit{ color:var(--debit); }
+  .account-date-net-zero{ color:var(--ink); }
+  .account-date-actions{ display:flex; gap:4px; margin-left:8px; }
+  .account-date-actions button{ padding:4px 8px; font-size:10.5px; }
+  .account-date-body{ padding:8px; background:#fff; }
+  .account-date-body .table-wrap{ border:0; }
+  .account-date-empty{ padding:18px 12px; border:1px dashed #C7D1CB; color:#738078; font-size:11.5px; background:#FBFCFB; }
+  @media (max-width: 900px){
+    .all-entry-date-totals{ gap:6px; }
+    .account-date-totals{ gap:6px; }
+  }
+  @media (max-width: 700px){
+    details.all-entry-date > summary{ flex-wrap:wrap; }
+    .all-entry-date-totals{ width:100%; margin-left:24px; justify-content:flex-start; flex-wrap:wrap; }
+    .all-entry-date-actions{ margin-left:auto; }
+    details.account-date-group > summary{ flex-wrap:wrap; }
+    .account-date-totals{ width:100%; margin-left:24px; justify-content:flex-start; flex-wrap:wrap; }
+    .account-date-actions{ margin-left:auto; }
+  }
+
+  .sheet-tabs{
+    display:flex; align-items:flex-end; gap:1px; background:#E7EBE8; border-top:1px solid #C8D1CB; padding:4px 8px 0; overflow:auto;
+  }
+  .sheet-tab{
+    white-space:nowrap; padding:7px 13px 8px; background:#DDE4DF; color:#4A5B51; border:1px solid #C3CEC7; border-bottom:0;
+    font-size:11px; cursor:pointer; border-radius:3px 3px 0 0;
+  }
+  .sheet-tab:hover{ background:#EEF3EF; }
+  .sheet-tab.active{ background:#fff; color:#1F3E2A; font-weight:600; border-top:2px solid var(--excel-green); padding-top:6px; }
+  .sheet-tab .dot{ display:inline-block; width:5px; height:5px; border-radius:50%; background:#7C8A82; margin-right:5px; vertical-align:middle; }
+  .sheet-tab.active .dot{ background:var(--excel-green); }
+  .bottom-statusbar{ display:flex; align-items:center; justify-content:space-between; gap:10px; background:#F0F3F1; border-top:1px solid #CBD5CF; padding:4px 9px; font-size:10px; color:#65736B; }
+  .status-left,.status-right{ display:flex; align-items:center; gap:12px; }
+
+  .profile-form{ max-width:560px; border-radius:0; border-color:#CBD5CF; background:#fff; }
+  .profile-form input{ min-height:31px; }
+  h2.section-title{ font-family:'IBM Plex Sans',sans-serif; font-size:14px; font-weight:600; color:#324139; padding-bottom:5px; border-bottom:1px solid #CBD5CF; }
+
+  @media (max-width: 900px){
+    .stats{ display:none; }
+    nav.sidebar{ width:210px; }
+    .name-box{ width:135px; }
+  }
+  @media (max-width: 780px){
+    .shell{ flex-direction:column; }
+    nav.sidebar{ width:100%; max-height:280px; }
+    main.content{ padding:12px; background-size:20px 20px; }
+    .excel-ribbon-tabs button{ padding:7px 9px; }
+    .excel-tool{ padding:6px 8px; }
+  }
+
+</style>
+</head>
+<body>
+
+<div id="signInGate">
+  <div class="mark">Site Ledger</div>
+  <div class="sub">SITE ACCOUNTS REGISTER</div>
+  <button class="google-btn" onclick="signIn()">
+    <svg width="18" height="18" viewBox="0 0 48 48">
+      <path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.9 29.3 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.1 8 3l5.7-5.7C34.4 6.2 29.5 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.7-.4-3.5z"/>
+      <path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.6 15.9 18.9 13 24 13c3.1 0 5.8 1.1 8 3l5.7-5.7C34.4 6.2 29.5 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/>
+      <path fill="#4CAF50" d="M24 44c5.3 0 10.1-2 13.7-5.4l-6.3-5.3C29.4 35 26.8 36 24 36c-5.3 0-9.7-3.4-11.3-8.1l-6.5 5C9.6 39.6 16.2 44 24 44z"/>
+      <path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.3-2.3 4.3-4.3 5.7l6.3 5.3C40.9 36.4 44 30.7 44 24c0-1.3-.1-2.7-.4-3.5z"/>
+    </svg>
+    Sign in with Google
+  </button>
+  <div id="setupNotice">
+    <strong>Setup needed:</strong> this app's Firebase configuration hasn't been filled in
+    yet, so sign-in won't work. See <code>Firebase_Setup_Guide.txt</code> for the one-time
+    setup steps, then paste your project's config into the <code>firebaseConfig</code>
+    section near the top of this file's code and re-host it.
+  </div>
+</div>
+
+<div id="appRoot" style="display:none;">
+<header class="topbar">
+  <div class="brand">
+    <span class="mark">Site Ledger</span>
+    <span class="sub">SITE ACCOUNTS REGISTER</span>
+    <span class="sub" id="syncStatus" style="margin-left:6px;">○ connecting…</span>
+  </div>
+  <div style="display:flex; align-items:center;">
+    <div class="stats">
+      <div class="stat credit"><div class="label">TOTAL CREDIT</div><div class="value" id="statCredit">₹0</div></div>
+      <div class="stat debit"><div class="label">TOTAL DEBIT</div><div class="value" id="statDebit">₹0</div></div>
+      <div class="stat balance"><div class="label">NET BALANCE</div><div class="value" id="statBalance">₹0</div></div>
+    </div>
+    <div class="user-badge" id="userBadge"></div>
+  </div>
+</header>
+
+<div class="excel-ribbon">
+  <div class="excel-ribbon-row excel-ribbon-tabs">
+    <button id="ribbonEntry" class="active" onclick="goTo('entry')">Daily Entry</button>
+    <button id="ribbonSummary" onclick="goTo('summary')">Summary</button>
+    <button id="ribbonAll" onclick="goTo('all')">All Entries</button>
+    <button id="ribbonProfile" onclick="goTo('profile')">Profile</button>
+  </div>
+  <div class="excel-ribbon-row">
+    <div class="excel-group">
+      <button class="excel-tool primary" onclick="goTo('entry')">＋ New Entry</button>
+    </div>
+    <div class="excel-ribbon-sep"></div>
+    <div class="excel-group">
+      <button class="excel-tool" onclick="exportExcel()">▣ Export Excel</button>
+      <button class="excel-tool" onclick="exportCurrentPdf()">▤ Export PDF</button>
+    </div>
+    <div class="excel-ribbon-sep"></div>
+    <div class="excel-group">
+      <button class="excel-tool" onclick="goTo('summary')">⌂ Home</button>
+      <button class="excel-tool" onclick="goTo('all')">☷ Ledger</button>
+    </div>
+    <div class="excel-group-title">Workbook</div>
+  </div>
+  <div class="formula-bar">
+    <div class="name-box" id="excelNameBox">A1</div>
+    <div class="fx-box">fx</div>
+    <div class="formula-value" id="excelFormulaValue">Site Ledger</div>
+  </div>
+</div>
+
+<div class="shell">
+  <nav class="sidebar" id="sidebar"><!-- rendered by JS --></nav>
+  <main class="content" id="mainContent"><!-- rendered by JS --></main>
+</div>
+
+<div id="sheetTabs" class="sheet-tabs"></div>
+<div class="bottom-statusbar">
+  <div class="status-left"><span id="excelStatusView">Ready</span><span id="excelStatusFilter">All dates</span></div>
+  <div class="status-right"><span>Site Ledger Workbook</span><span>Excel-style view</span></div>
+</div>
+
+<div id="printArea"></div>
+</div><!-- /#appRoot -->
+
+<script>
+// ============================================================
+// FIREBASE CONFIGURATION — STAGING ONLY; do not use for production
+// project's config (Firebase Console → Project Settings → General →
+// "Your apps" → Web app). See Firebase_Setup_Guide.txt for full steps.
+// ============================================================
+const firebaseConfig = {
+  apiKey: "AIzaSyCFab4-nFhU5FRi6s-g5O5LQF2q5QJVMzo",
+  authDomain: "site-ledger-staging.firebaseapp.com",
+  projectId: "site-ledger-staging",
+  storageBucket: "site-ledger-staging.firebasestorage.app",
+  messagingSenderId: "612135082496",
+  appId: "1:612135082496:web:65a4b1b6f4c92bd32416e5"
+};
+const FIREBASE_CONFIGURED = firebaseConfig.apiKey !== "YOUR_API_KEY";
+
+let auth = null;
+let db = null;
+let currentUser = null;
+let stopLedgerListener = null;
+let v2Unsubscribers = [];
+let storageMode = 'unknown'; // 'legacy' until the verified per-document migration is complete
+
+if(FIREBASE_CONFIGURED){
+  firebase.initializeApp(firebaseConfig);
+  auth = firebase.auth();
+  db = firebase.firestore();
+  db.enablePersistence({ synchronizeTabs: true }).catch(e => console.warn('Offline persistence unavailable:', e.code));
+}
+
+function signIn(){
+  if(!FIREBASE_CONFIGURED) return;
+  const provider = new firebase.auth.GoogleAuthProvider();
+  auth.signInWithPopup(provider).catch(e => alert('Sign-in failed: ' + e.message));
+}
+function signOutUser(){ if(auth) auth.signOut(); }
+function renderUserBadge(){
+  const el = document.getElementById('userBadge');
+  if(!el || !currentUser) return;
+  el.innerHTML = `
+    ${currentUser.photoURL ? `<img src="${currentUser.photoURL}" alt="">` : ''}
+    <span class="uname">${escapeHtml(currentUser.displayName || currentUser.email || '')}</span>
+    <button onclick="signOutUser()">Sign out</button>
+  `;
+}
+
+/* ============================================================
+   DATA MODEL
+   sections: 'labour' | 'material' | 'supplier' | 'client' | 'engineer'
+   state.accounts.{labour|material|supplier|client} = [{id, name}]
+   engineer has no named accounts — it's a single ledger.
+   state.transactions[] = {
+     id, date, section, accountId (null for engineer),
+     subLedger (only for client: 'client' | 'project'),
+     type ('Credit'|'Debit'), amount, notes,
+     linkGroupId (shared id across a primary entry + its auto twins),
+     auto (true if this record was auto-created as a linked twin)
+   }
+   ============================================================ */
+
+function uid(prefix){ return prefix + '_' + Date.now().toString(36) + Math.random().toString(36).slice(2,7); }
+
+// Money is entered/stored in rupees for readability and backward compatibility,
+// but every calculation is performed in integer paise. This removes binary
+// floating-point drift from financial totals such as 0.10 + 0.20.
+function toPaise(value){
+  const n = Number(value);
+  if(!Number.isFinite(n)) throw new Error('Invalid money amount.');
+  const scaled = n * 100;
+  const paise = Math.round(scaled);
+  // Money is intentionally limited to two decimal places. Never silently
+  // round a third decimal place because that would change financial data.
+  if(Math.abs(scaled - paise) > 1e-8) throw new Error('Money amounts must have at most two decimal places.');
+  if(!Number.isSafeInteger(paise)) throw new Error('Money amount is outside the supported range.');
+  return paise;
+}
+function fromPaise(paise){
+  if(!Number.isSafeInteger(paise)) throw new Error('Invalid paise total.');
+  return paise / 100;
+}
+function addPaiseSafe(a, b){
+  if(!Number.isSafeInteger(a) || !Number.isSafeInteger(b)) throw new Error('Invalid paise value.');
+  const result = a + b;
+  if(!Number.isSafeInteger(result)) throw new Error('Financial total is outside the supported range.');
+  return result;
+}
+function normalizeMoney(value){
+  const paise = toPaise(value);
+  if(paise <= 0) throw new Error('Money amount must be greater than zero.');
+  return fromPaise(paise);
+}
+function formatPaise(paise){
+  if(!Number.isSafeInteger(paise)) throw new Error('Invalid paise value.');
+  const sign = paise < 0 ? '-₹' : '₹';
+  return sign + fromPaise(Math.abs(paise)).toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2});
+}
+function fmt(n){ return formatPaise(toPaise(n)); }
+function fmtSigned(n){ return formatPaise(toPaise(n)); }
+function todayStr(){
+  // Use the user's local calendar date (important for India/IST).
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+function isValidDateString(value){
+  if(typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const [y,m,d] = value.split('-').map(Number);
+  const dt = new Date(y, m - 1, d);
+  return dt.getFullYear() === y && dt.getMonth() === m - 1 && dt.getDate() === d;
+}
+function seedAccounts(names){ return names.map(n => ({ id: uid('a'), name: n })); }
+
+function categoryBreakdownFor(section, accountId, subLedger){
+  const tx = txFor(section, accountId, subLedger).filter(t => t.type === 'Debit');
+  const mapPaise = {};
+  tx.forEach(t => {
+    const label = t.auto ? (primarySiblingLabelFor(t) || 'Other') : 'Direct entry (not linked)';
+    mapPaise[label] = addPaiseSafe(mapPaise[label] || 0, toPaise(t.amount));
+  });
+  const map = {};
+  Object.keys(mapPaise).forEach(label => { map[label] = fromPaise(mapPaise[label]); });
+  return map;
+}
+
+function multiSliceChart(dataObj, size){
+  size = size || 150;
+  const r = size/2 - 9;
+  const cx = size/2, cy = size/2;
+  const entries = Object.entries(dataObj).sort((a,b) => b[1]-a[1]);
+  const totalPaise = entries.reduce((sum,[,v]) => addPaiseSafe(sum, toPaise(v)), 0);
+  const total = fromPaise(totalPaise);
+  const palette = ['#2B6F62','#C1512A','#4A6FA5','#8A6D3B','#8B3A2E','#5B7065','#A0522D','#6B5B95','#3B6E8F','#B08D57','#7A5C61','#4E6E58'];
+  let ring = '';
+  if(totalPaise <= 0){
+    ring = `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="#DBD8CC" stroke-width="16"/>`;
+  } else {
+    const circumference = 2 * Math.PI * r;
+    let offsetAccum = 0;
+    entries.forEach(([label, val], i) => {
+      const len = (toPaise(val)/totalPaise) * circumference;
+      const color = palette[i % palette.length];
+      ring += `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${color}" stroke-width="16"
+        stroke-dasharray="${len} ${circumference}" stroke-dashoffset="${-offsetAccum}"
+        transform="rotate(-90 ${cx} ${cy})" stroke-linecap="butt"/>`;
+      offsetAccum += len;
+    });
+  }
+  const legend = entries.map(([label, val], i) => {
+    const pct = totalPaise > 0 ? Math.round((toPaise(val)/totalPaise)*100) : 0;
+    const color = palette[i % palette.length];
+    return `<div style="margin-bottom:4px;"><span style="display:inline-block; width:10px; height:10px; background:${color}; border-radius:2px; margin-right:6px;"></span>${escapeHtml(label)}&nbsp; <strong style="font-family:'IBM Plex Mono', monospace;">${fmt(val)}</strong> <span style="color:var(--muted);">(${pct}%)</span></div>`;
+  }).join('');
+  return `
+    <div style="display:flex; align-items:flex-start; gap:18px; flex-wrap:wrap;">
+      <svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}">${ring}</svg>
+      <div style="font-size:12px; line-height:1.5; max-width:240px;">${legend || '<span style="color:var(--muted);">No expenses yet.</span>'}</div>
+    </div>
+  `;
+}
+
+function creditDebitChart(credit, debit, size, onDark){
+  size = size || 130;
+  const r = size/2 - 9;
+  const cx = size/2, cy = size/2;
+  const creditPaise = toPaise(credit);
+  const debitPaise = toPaise(debit);
+  const totalPaise = addPaiseSafe(creditPaise, debitPaise);
+  const circumference = 2 * Math.PI * r;
+  let ring;
+  if(totalPaise <= 0){
+    ring = `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="#DBD8CC" stroke-width="16"/>`;
+  }else{
+    const creditLen = (creditPaise/totalPaise) * circumference;
+    ring = `
+      <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="#F1EFE6" stroke-width="16"/>
+      <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="#2B6F62" stroke-width="16"
+        stroke-dasharray="${creditLen} ${circumference}" stroke-dashoffset="0"
+        transform="rotate(-90 ${cx} ${cy})" stroke-linecap="butt"/>
+      <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="#8B3A2E" stroke-width="16"
+        stroke-dasharray="${circumference-creditLen} ${circumference}" stroke-dashoffset="-${creditLen}"
+        transform="rotate(-90 ${cx} ${cy})" stroke-linecap="butt"/>
+    `;
+  }
+  const creditPct = totalPaise > 0 ? Math.round((creditPaise/totalPaise)*100) : 0;
+  const debitPct = totalPaise > 0 ? 100 - creditPct : 0;
+  const mutedColor = onDark ? '#B9B4A2' : 'var(--muted)';
+  const creditColor = onDark ? '#7FC4B3' : 'var(--credit)';
+  const debitColor = onDark ? '#E39C8D' : 'var(--debit)';
+  return `
+    <div style="display:flex; align-items:center; gap:18px; flex-wrap:wrap;">
+      <svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}">${ring}</svg>
+      <div style="font-size:12.5px; line-height:1.9;">
+        <div><span style="display:inline-block; width:10px; height:10px; background:#2B6F62; border-radius:2px; margin-right:6px;"></span>Credit&nbsp; <strong style="font-family:'IBM Plex Mono', monospace; color:${creditColor};">${fmt(credit)}</strong> <span style="color:${mutedColor};">(${creditPct}%)</span></div>
+        <div><span style="display:inline-block; width:10px; height:10px; background:#8B3A2E; border-radius:2px; margin-right:6px;"></span>Debit&nbsp; <strong style="font-family:'IBM Plex Mono', monospace; color:${debitColor};">${fmt(debit)}</strong> <span style="color:${mutedColor};">(${debitPct}%)</span></div>
+      </div>
+    </div>
+  `;
+}
+
+function defaultAccounts(){
+  return {
+    labour: seedAccounts(['Mason Labour','Centring','Concrete','Electric','Carpenter','Painting','Plumber','Plastering','Tiles']),
+    material: seedAccounts(['Cement','Steel','M.Sand','P.Sand','3/4 Jelly','1 1/2 Jelly','Electric','Wood','Painting','Plumbing','Tiles','Gravel']),
+    supplier: seedAccounts(['Lucky Steel','Lucky Cement','Lucky Tiles','Royal Electric','Ummayal','Door King','Saranam Iyyappa']),
+    client: seedAccounts(['Ramesh','Sampath','Sivaraman','Vasanthi','Murali','Eswari','Vijaya'])
+  };
+}
+function defaultProfile(){ return { name:'', business:'', phone:'', address:'' }; }
+
+let state = { accounts: defaultAccounts(), transactions: [], profile: defaultProfile() };
+let loaded = false;
+let activeView = 'entry'; // 'entry' | 'summary' | 'all' | 'profile' | 'section:accountId:subLedger'
+let allEntriesDateExpanded = {};
+let accountDateExpanded = {};
+let expandedSections = { labour:false, material:false, supplier:false, client:true };
+let pendingSection = 'client';
+let presetAccount = null; // {section, accountId, subLedger} set when jumping from an account page to the entry form
+let dateFilter = todayStr();
+let pendingClientType = 'Credit';
+let pendingLabourType = 'Debit';
+let pendingMaterialType = 'Debit';
+let pendingSupplierType = 'Debit';
+let pendingEngineerType = 'Debit';
+let lastSyncedState = null;
+const pendingSavesByUid = Object.create(null);
+const saveOutcomeByUid = Object.create(null);
+let saveQueue = Promise.resolve();
+let entrySaveInProgress = false;
+let dataIntegrityBlocked = false;
+let dataIntegrityMessage = '';
+const OFFLINE_PREFIX = 'siteLedger.pending.v1.';
+const FIRESTORE_DOCUMENT_SOFT_LIMIT_BYTES = 900 * 1024;
+
+const SECTION_LABELS = { labour:'Labour', material:'Material', supplier:'Supplier', client:'Client', engineer:'Engineer' };
+
+/* ---------------- Persistence (Firebase) ---------------- */
+
+function cloneState(value){
+  return JSON.parse(JSON.stringify(value));
+}
+
+function stableJsonValue(value){
+  if(Array.isArray(value)) return value.map(stableJsonValue);
+  if(value && typeof value === 'object'){
+    const out={};
+    Object.keys(value).sort().forEach(key=>{ out[key]=stableJsonValue(value[key]); });
+    return out;
+  }
+  return value;
+}
+function sameJson(a, b){
+  return JSON.stringify(stableJsonValue(a)) === JSON.stringify(stableJsonValue(b));
+}
+
+function normalizeStateShape(data){
+  const base = data && typeof data === 'object' ? data : {};
+  const accounts = base.accounts && typeof base.accounts === 'object' ? base.accounts : {};
+  const sectionNames = ['labour','material','supplier','client'];
+  const normalizedAccounts = {};
+  const accountIds = new Set();
+
+  sectionNames.forEach(section => {
+    if(!Array.isArray(accounts[section])) throw new Error(`Invalid ${section} accounts data.`);
+    const sectionNamesSeen = new Set();
+    normalizedAccounts[section] = accounts[section].map(a => {
+      if(!a || typeof a.id !== 'string' || !a.id || typeof a.name !== 'string'){
+        throw new Error(`Invalid ${section} account record.`);
+      }
+      // IDs are later used in HTML attributes and inline event arguments.
+      // Restrict them to the exact alphabet generated by uid() so imported
+      // backups cannot smuggle executable markup into the UI.
+      if(!/^[A-Za-z0-9_-]{1,80}$/.test(a.id)){
+        throw new Error(`Invalid account ID in ${section}.`);
+      }
+      const name = a.name.trim();
+      if(!name) throw new Error(`Account name cannot be empty in ${section}.`);
+      if(name.length > 120) throw new Error(`Account name is too long in ${section}.`);
+      if(accountIds.has(a.id)) throw new Error('Duplicate account ID detected.');
+      const nameKey = name.toLocaleLowerCase('en-IN');
+      if(sectionNamesSeen.has(nameKey)) throw new Error(`Duplicate account name in ${section}: ${name}`);
+      sectionNamesSeen.add(nameKey);
+      accountIds.add(a.id);
+      return { id:a.id, name };
+    });
+  });
+
+  if(!Array.isArray(base.transactions)) throw new Error('Invalid transactions data.');
+  const txIds = new Set();
+  const linkGroupPrimaries = new Map();
+  const transactions = base.transactions.map(t => {
+    if(!t || typeof t !== 'object') throw new Error('Invalid transaction record.');
+    if(typeof t.id !== 'string' || !t.id || txIds.has(t.id)) throw new Error('Invalid or duplicate transaction ID.');
+    if(!/^[A-Za-z0-9_-]{1,80}$/.test(t.id)) throw new Error('Invalid transaction ID.');
+    txIds.add(t.id);
+    if(!isValidDateString(t.date)) throw new Error(`Invalid transaction date: ${t.id}`);
+    if(!['labour','material','supplier','client','engineer'].includes(t.section)) throw new Error(`Invalid transaction section: ${t.id}`);
+    if(!['Credit','Debit'].includes(t.type)) throw new Error(`Invalid transaction type: ${t.id}`);
+    const amount = normalizeMoney(t.amount);
+    if(t.linkGroupId !== null && t.linkGroupId !== undefined &&
+       (typeof t.linkGroupId !== 'string' || !/^[A-Za-z0-9_-]{1,80}$/.test(t.linkGroupId))){
+      throw new Error(`Invalid transaction link group ID: ${t.id}`);
+    }
+    const linkGroupId = typeof t.linkGroupId === 'string' && t.linkGroupId ? t.linkGroupId : uid('lg');
+    const auto = t.auto === true;
+    if(!auto){
+      const previousPrimary = linkGroupPrimaries.get(linkGroupId);
+      if(previousPrimary) throw new Error(`Multiple original transactions share link group ${linkGroupId}.`);
+      linkGroupPrimaries.set(linkGroupId, t.id);
+    }
+
+    if(t.section === 'engineer'){
+      if(t.accountId !== null && t.accountId !== undefined && t.accountId !== ''){
+        throw new Error(`Engineer transaction must not have an accountId: ${t.id}`);
+      }
+    }else{
+      if(typeof t.accountId !== 'string' || !accountIds.has(t.accountId)){
+        throw new Error(`Transaction references a missing account: ${t.id}`);
+      }
+    }
+    if(t.section === 'client' && !['client','project'].includes(t.subLedger)){
+      throw new Error(`Invalid client sub-ledger: ${t.id}`);
+    }
+
+    let createdAt = null;
+    if(t.createdAt !== null && t.createdAt !== undefined){
+      if(!Number.isSafeInteger(t.createdAt) || t.createdAt < 0) throw new Error(`Invalid transaction timestamp: ${t.id}`);
+      createdAt = t.createdAt;
+    }
+    return {
+      id:t.id,
+      date:t.date,
+      section:t.section,
+      accountId:t.section === 'engineer' ? null : t.accountId,
+      subLedger:t.section === 'client' ? t.subLedger : null,
+      type:t.type,
+      amount,
+      notes:typeof t.notes === 'string' ? t.notes : '',
+      linkGroupId,
+      auto,
+      createdAt
+    };
+  });
+
+  // Every automatic mirror must still have one real/original transaction.
+  // Mirrors must also preserve the source transaction's date/type/amount and
+  // must not duplicate the same target ledger inside one linked group.
+  const primaryByGroup = new Map();
+  transactions.forEach(t => { if(!t.auto) primaryByGroup.set(t.linkGroupId, t); });
+  const groupLedgerKeys = new Map();
+  transactions.forEach(t => {
+    const primary = primaryByGroup.get(t.linkGroupId);
+    if(t.auto){
+      if(!primary){
+        throw new Error(`Orphan linked transaction detected: ${t.id}`);
+      }
+      if(t.date !== primary.date || t.type !== primary.type || toPaise(t.amount) !== toPaise(primary.amount)){
+        throw new Error(`Linked transaction does not match its original transaction: ${t.id}`);
+      }
+      // Only destinations that the Daily Entry linking rules can create are
+      // allowed. Optional mirrors may be deleted intentionally, so we do not
+      // require any particular mirror to exist; we only reject impossible ones.
+      const allowed = primary.section === 'labour'
+        ? ['engineer','client']
+        : primary.section === 'material'
+          ? ['engineer','client','supplier']
+          : primary.section === 'supplier'
+            ? ['engineer','client']
+            : [];
+      if(!allowed.includes(t.section)){
+        throw new Error(`Invalid linked destination for transaction: ${t.id}`);
+      }
+      if(t.section === 'client' && t.subLedger !== 'project'){
+        throw new Error(`Automatic client links must use the project ledger: ${t.id}`);
+      }
+      if(t.section === 'engineer' && (t.accountId !== null || t.subLedger !== null)){
+        throw new Error(`Automatic Engineer links must use the Engineer account: ${t.id}`);
+      }
+    }
+    const key = `${t.linkGroupId}|${ledgerIdentity(t)}`;
+    if(groupLedgerKeys.has(key)){
+      throw new Error(`Duplicate ledger entry in link group: ${t.linkGroupId}`);
+    }
+    groupLedgerKeys.set(key, t.id);
+  });
+
+  const profile = base.profile && typeof base.profile === 'object' ? {
+    name: typeof base.profile.name === 'string' ? base.profile.name.trim() : '',
+    business: typeof base.profile.business === 'string' ? base.profile.business.trim() : '',
+    phone: typeof base.profile.phone === 'string' ? base.profile.phone.trim() : '',
+    address: typeof base.profile.address === 'string' ? base.profile.address.trim() : ''
+  } : defaultProfile();
+
+  return {
+    accounts: {
+      labour: normalizedAccounts.labour,
+      material: normalizedAccounts.material,
+      supplier: normalizedAccounts.supplier,
+      client: normalizedAccounts.client
+    },
+    transactions,
+    profile
+  };
+}
+
+function offlinePendingKey(uid){ return OFFLINE_PREFIX + uid; }
+function readOfflinePending(uid){
+  try{
+    const raw = localStorage.getItem(offlinePendingKey(uid));
+    return raw ? JSON.parse(raw) : null;
+  }catch(e){
+    console.warn('Offline pending state could not be read:', e);
+    return null;
+  }
+}
+function writeOfflinePending(uid, payload){
+  try{ localStorage.setItem(offlinePendingKey(uid), JSON.stringify(payload)); return true; }
+  catch(e){ console.error('Offline pending state could not be stored:', e); return false; }
+}
+function clearOfflinePending(uid){
+  try{ localStorage.removeItem(offlinePendingKey(uid)); }catch(e){ console.warn('Offline pending state could not be cleared:', e); }
+}
+
+function assertFirestoreDocumentSize(data){
+  const bytes = new TextEncoder().encode(JSON.stringify(data)).length;
+  if(bytes > FIRESTORE_DOCUMENT_SOFT_LIMIT_BYTES){
+    const error = new Error('A Firestore document is approaching the 1 MiB limit. Shorten unusually large notes or fields before saving.');
+    error.code = 'ledger/size-limit';
+    throw error;
+  }
+  return bytes;
+}
+
+function stopAllLedgerListeners(){
+  if(stopLedgerListener){
+    try{ stopLedgerListener(); }catch(e){ console.warn('Ledger listener cleanup failed:', e); }
+    stopLedgerListener = null;
+  }
+  v2Unsubscribers.forEach(unsubscribe => {
+    try{ unsubscribe(); }catch(e){ console.warn('V2 listener cleanup failed:', e); }
+  });
+  v2Unsubscribers = [];
+}
+
+function applyLedgerSnapshot(data, fromCache=false){
+  const normalized = normalizeStateShape(data);
+  storageMode = 'v2';
+  state = normalized;
+  lastSyncedState = cloneState(normalized);
+  dataIntegrityBlocked = false;
+  dataIntegrityMessage = '';
+  loaded = true;
+  setSyncStatus(fromCache ? 'offline' : 'synced');
+  render();
+}
+
+function applyLegacySnapshot(data, fromCache=false){
+  const normalized = normalizeStateShape(data);
+  storageMode = 'legacy';
+  state = normalized;
+  lastSyncedState = cloneState(normalized);
+  dataIntegrityBlocked = false;
+  dataIntegrityMessage = '';
+  loaded = true;
+  setSyncStatus(fromCache ? 'offline' : 'migration');
+  render();
+}
+
+function removedAccountIdsBySection(base, local){
+  const removed = { labour:new Set(), material:new Set(), supplier:new Set(), client:new Set() };
+  ['labour','material','supplier','client'].forEach(section => {
+    const baseIds = new Set((base.accounts?.[section] || []).map(a => a.id));
+    const localIds = new Set((local.accounts?.[section] || []).map(a => a.id));
+    baseIds.forEach(id => { if(!localIds.has(id)) removed[section].add(id); });
+  });
+  return removed;
+}
+
+function ledgerIdentity(t){
+  return [t.section || '', t.accountId || '', t.section === 'client' ? (t.subLedger || '') : ''].join('|');
+}
+
+function mergeLocalChanges(base, local, remote){
+  const merged = cloneState(remote);
+  const removedAccounts = removedAccountIdsBySection(base, local);
+  const ownedDeletedGroupIds = new Set();
+
+  (base.transactions || []).forEach(t => {
+    const accountDeleted = t && t.section !== 'engineer' && removedAccounts[t.section]?.has(t.accountId);
+    if(accountDeleted && t.auto !== true && t.linkGroupId) ownedDeletedGroupIds.add(t.linkGroupId);
+  });
+
+  ['labour','material','supplier','client'].forEach(section => {
+    const baseMap = new Map((base.accounts?.[section] || []).map(a => [a.id, a]));
+    const localMap = new Map((local.accounts?.[section] || []).map(a => [a.id, a]));
+    const remoteList = merged.accounts[section] || [];
+    const remoteMap = new Map(remoteList.map(a => [a.id, a]));
+    for(const [id] of baseMap){
+      if(!localMap.has(id)) remoteMap.delete(id);
+    }
+    for(const [id, value] of localMap){
+      const baseValue = baseMap.get(id);
+      if(!baseValue || !sameJson(baseValue, value)) remoteMap.set(id, value);
+    }
+    merged.accounts[section] = Array.from(remoteMap.values());
+  });
+
+  const baseMap = new Map((base.transactions || []).map(t => [t.id, t]));
+  const localMap = new Map((local.transactions || []).map(t => [t.id, t]));
+  const removedTxIds = new Set();
+  const deletedPrimaryGroupIds = new Set();
+  for(const [id, baseTx] of baseMap){
+    if(!localMap.has(id)){
+      removedTxIds.add(id);
+      if(baseTx && baseTx.auto !== true && baseTx.linkGroupId){
+        deletedPrimaryGroupIds.add(baseTx.linkGroupId);
+      }
+    }
+  }
+  const removedWholeGroups = new Set([...ownedDeletedGroupIds, ...deletedPrimaryGroupIds]);
+
+  const accountWasDeleted = t => {
+    if(!t || t.section === 'engineer') return false;
+    return removedAccounts[t.section]?.has(t.accountId) || false;
+  };
+
+  let txs = (merged.transactions || []).filter(t =>
+    !removedTxIds.has(t.id) &&
+    !accountWasDeleted(t) &&
+    !(t.linkGroupId && removedWholeGroups.has(t.linkGroupId))
+  );
+
+  const txIndex = new Map(txs.map(t => [t.id, t]));
+  for(const [id, value] of localMap){
+    const baseValue = baseMap.get(id);
+    if(!baseValue || !sameJson(baseValue, value)) txIndex.set(id, value);
+  }
+  merged.transactions = Array.from(txIndex.values());
+
+  if(!sameJson(base.profile || defaultProfile(), local.profile || defaultProfile())){
+    merged.profile = cloneState(local.profile || defaultProfile());
+  }
+  return normalizeStateShape(merged);
+}
+
+function showIntegrityError(error){
+  dataIntegrityBlocked = true;
+  dataIntegrityMessage = error?.message || 'The ledger data failed integrity validation.';
+  setSyncStatus('error');
+  loaded = true;
+  render();
+}
+
+function pendingChangesSummary(base, local, mode='merge'){
+  return { base:cloneState(base), local:cloneState(local), mode, storageMode, savedAt:Date.now() };
+}
+
+function mergeWithRemoteForSave(baseForSave, localForSave, remote){
+  return mergeLocalChanges(baseForSave, localForSave, remote);
+}
+
+function v2RootRef(userUid){
+  return db.collection('siteLedgerV2').doc(userUid);
+}
+function v2AccountsRef(userUid){
+  return v2RootRef(userUid).collection('accounts');
+}
+function v2TransactionsRef(userUid){
+  return v2RootRef(userUid).collection('transactions');
+}
+
+function buildV2StateFromDocuments(rootData, accountDocuments, transactionDocuments){
+  const accounts = { labour:[], material:[], supplier:[], client:[] };
+  accountDocuments.forEach(item => {
+    if(!item || !['labour','material','supplier','client'].includes(item.section)){
+      throw new Error('The migrated ledger contains an invalid account document.');
+    }
+    accounts[item.section].push({ id:item.id, name:item.name });
+  });
+  return normalizeStateShape({
+    accounts,
+    transactions:transactionDocuments.map(item => ({...item})),
+    profile:rootData && rootData.profile ? rootData.profile : defaultProfile()
+  });
+}
+
+function stateForMigrationComparison(input){
+  const normalized = normalizeStateShape(input);
+  return {
+    accounts:{
+      labour:normalized.accounts.labour.slice().sort((a,b)=>a.id.localeCompare(b.id)),
+      material:normalized.accounts.material.slice().sort((a,b)=>a.id.localeCompare(b.id)),
+      supplier:normalized.accounts.supplier.slice().sort((a,b)=>a.id.localeCompare(b.id)),
+      client:normalized.accounts.client.slice().sort((a,b)=>a.id.localeCompare(b.id))
+    },
+    transactions:normalized.transactions.slice().sort((a,b)=>a.id.localeCompare(b.id)),
+    profile:normalized.profile
+  };
+}
+function ledgerStatesEquivalent(a,b){
+  return sameJson(stateForMigrationComparison(a),stateForMigrationComparison(b));
+}
+
+async function readV2State(userUid, source='server', allowIncomplete=false){
+  const rootSnap = await v2RootRef(userUid).get({source});
+  if(!rootSnap.exists) return null;
+  const rootData = rootSnap.data() || {};
+  if(rootData.schemaVersion !== 2) throw new Error('The expanded ledger has an unsupported schema version.');
+  if(rootData.migrationState !== 'complete' && !allowIncomplete){
+    return {incomplete:true,rootData,fromCache:!!(rootSnap.metadata && rootSnap.metadata.fromCache)};
+  }
+  const [accountSnap,transactionSnap] = await Promise.all([
+    v2AccountsRef(userUid).get({source}),
+    v2TransactionsRef(userUid).get({source})
+  ]);
+  const accountDocuments=accountSnap.docs.map(doc=>({...doc.data(),id:doc.id}));
+  const transactionDocuments=transactionSnap.docs.map(doc=>({...doc.data(),id:doc.id}));
+  return {
+    state:buildV2StateFromDocuments(rootData,accountDocuments,transactionDocuments),
+    rootData,
+    fromCache:!!(rootSnap.metadata && rootSnap.metadata.fromCache) ||
+      !!(accountSnap.metadata && accountSnap.metadata.fromCache) ||
+      !!(transactionSnap.metadata && transactionSnap.metadata.fromCache)
+  };
+}
+
+function v2AccountDocuments(input){
+  const normalized=normalizeStateShape(input);
+  const out=[];
+  ['labour','material','supplier','client'].forEach(section=>{
+    normalized.accounts[section].forEach(account=>out.push({id:account.id,section,name:account.name}));
+  });
+  return out;
+}
+function v2TransactionDocuments(input){
+  return normalizeStateShape(input).transactions.map(t=>cloneState(t));
+}
+
+function groupTransactionWriteOperations(remote,next){
+  const remoteMap=new Map((remote.transactions||[]).map(t=>[t.id,t]));
+  const nextMap=new Map((next.transactions||[]).map(t=>[t.id,t]));
+  const ids=new Set([...remoteMap.keys(),...nextMap.keys()]);
+  const groups=new Map();
+  ids.forEach(id=>{
+    const before=remoteMap.get(id), after=nextMap.get(id);
+    if(before && after && sameJson(before,after)) return;
+    const groupId=(after||before).linkGroupId||id;
+    if(!groups.has(groupId)) groups.set(groupId,[]);
+    groups.get(groupId).push(after
+      ? {collection:'transactions',id,type:'set',data:cloneState(after)}
+      : {collection:'transactions',id,type:'delete'});
+  });
+  return Array.from(groups.values());
+}
+
+function planV2WriteGroups(remoteInput,nextInput){
+  const remote=normalizeStateShape(remoteInput), next=normalizeStateShape(nextInput);
+  const remoteAccounts=new Map(), nextAccounts=new Map();
+  ['labour','material','supplier','client'].forEach(section=>{
+    remote.accounts[section].forEach(a=>remoteAccounts.set(a.id,{...a,section}));
+    next.accounts[section].forEach(a=>nextAccounts.set(a.id,{...a,section}));
+  });
+  const accountUpserts=[], accountDeletes=[];
+  const ids=new Set([...remoteAccounts.keys(),...nextAccounts.keys()]);
+  ids.forEach(id=>{
+    const before=remoteAccounts.get(id), after=nextAccounts.get(id);
+    if(before && after && sameJson(before,after)) return;
+    if(after) accountUpserts.push([{collection:'accounts',id,type:'set',data:after}]);
+    else accountDeletes.push([{collection:'accounts',id,type:'delete'}]);
+  });
+  // Linked records are committed together, so a failed multi-batch account
+  // deletion cannot leave a half-deleted mirror group.
+  return [...accountUpserts,...groupTransactionWriteOperations(remote,next),...accountDeletes];
+}
+
+function planV2MigrationGroups(targetInput,existingAccounts,existingTransactions){
+  const target=normalizeStateShape(targetInput);
+  const targetAccounts=v2AccountDocuments(target), targetTransactions=v2TransactionDocuments(target);
+  const accountIds=new Set(targetAccounts.map(a=>a.id)), transactionIds=new Set(targetTransactions.map(t=>t.id));
+  const groups=[];
+  targetAccounts.forEach(a=>groups.push([{collection:'accounts',id:a.id,type:'set',data:a}]));
+  const targetGroups=new Map();
+  targetTransactions.forEach(t=>{
+    if(!targetGroups.has(t.linkGroupId)) targetGroups.set(t.linkGroupId,[]);
+    targetGroups.get(t.linkGroupId).push({collection:'transactions',id:t.id,type:'set',data:t});
+  });
+  targetGroups.forEach(g=>groups.push(g));
+  const staleGroups=new Map();
+  existingTransactions.forEach(t=>{
+    if(transactionIds.has(t.id)) return;
+    const key=t.linkGroupId||t.id;
+    if(!staleGroups.has(key)) staleGroups.set(key,[]);
+    staleGroups.get(key).push({collection:'transactions',id:t.id,type:'delete'});
+  });
+  staleGroups.forEach(g=>groups.push(g));
+  existingAccounts.forEach(a=>{
+    if(!accountIds.has(a.id)) groups.push([{collection:'accounts',id:a.id,type:'delete'}]);
+  });
+  return groups;
+}
+
+async function commitV2OperationGroups(userUid,groups){
+  let batch=db.batch(), writeCount=0;
+  for(const group of groups){
+    if(!group || !group.length) continue;
+    if(group.length>400) throw new Error('A linked transaction group is too large to commit safely.');
+    if(writeCount>0 && writeCount+group.length>400){
+      await batch.commit();
+      batch=db.batch();
+      writeCount=0;
+    }
+    group.forEach(op=>{
+      const collectionRef=op.collection==='accounts'?v2AccountsRef(userUid):v2TransactionsRef(userUid);
+      const ref=collectionRef.doc(op.id);
+      if(op.type==='set') batch.set(ref,op.data);
+      else if(op.type==='delete') batch.delete(ref);
+      else throw new Error('Unsupported Firestore migration operation.');
+    });
+    writeCount+=group.length;
+  }
+  if(writeCount>0) await batch.commit();
+}
+
+function assertV2DocumentSizes(input){
+  const normalized=normalizeStateShape(input);
+  assertFirestoreDocumentSize({schemaVersion:2,migrationState:'complete',profile:normalized.profile});
+  v2AccountDocuments(normalized).forEach(a=>assertFirestoreDocumentSize(a));
+  v2TransactionDocuments(normalized).forEach(t=>assertFirestoreDocumentSize(t));
+  return true;
+}
+
+async function initializeV2Ledger(userUid,targetInput){
+  const target=normalizeStateShape(targetInput);
+  assertV2DocumentSizes(target);
+  const rootRef=v2RootRef(userUid);
+  const currentRoot=await rootRef.get({source:'server'});
+  if(currentRoot.exists && currentRoot.data()?.migrationState==='complete'){
+    const active=await readV2State(userUid,'server');
+    return active.state;
+  }
+  await rootRef.set({
+    schemaVersion:2,
+    migrationState:'copying',
+    profile:target.profile,
+    migrationStartedAt:Date.now(),
+    legacyBackupPath:'siteLedgers/'+userUid
+  },{merge:true});
+
+  const [accountSnap,transactionSnap]=await Promise.all([
+    v2AccountsRef(userUid).get({source:'server'}),
+    v2TransactionsRef(userUid).get({source:'server'})
+  ]);
+  const existingAccounts=accountSnap.docs.map(doc=>({...doc.data(),id:doc.id}));
+  const existingTransactions=transactionSnap.docs.map(doc=>({...doc.data(),id:doc.id}));
+  await commitV2OperationGroups(userUid,planV2MigrationGroups(target,existingAccounts,existingTransactions));
+
+  const verified=await readV2State(userUid,'server',true);
+  if(!verified || !ledgerStatesEquivalent(target,verified.state)){
+    throw new Error('Migration verification failed. The original ledger is unchanged; retry to resume safely.');
+  }
+  await rootRef.set({
+    schemaVersion:2,
+    migrationState:'complete',
+    profile:target.profile,
+    transactionCount:target.transactions.length,
+    accountCount:v2AccountDocuments(target).length,
+    migratedAt:Date.now(),
+    updatedAt:Date.now(),
+    legacyBackupPath:'siteLedgers/'+userUid
+  },{merge:true});
+
+  const active=await readV2State(userUid,'server');
+  if(!active || !ledgerStatesEquivalent(target,active.state)){
+    throw new Error('Final verification failed. The original backup remains preserved; do not delete it.');
+  }
+  return active.state;
+}
+
+async function saveV2State(userUid,baseInput,localInput,options={}){
+  // Read the root and both user collections inside one Firestore transaction.
+  // This makes concurrent saves from different devices retry against a fresh
+  // snapshot instead of racing through separate read-then-batch-write steps.
+  return db.runTransaction(async transaction=>{
+    const rootRef=v2RootRef(userUid);
+    const rootSnap=await transaction.get(rootRef);
+    if(!rootSnap.exists || rootSnap.data()?.schemaVersion!==2 || rootSnap.data()?.migrationState!=='complete'){
+      throw new Error('The expanded ledger is not active. Finish migration before saving.');
+    }
+    const [accountSnap,transactionSnap]=await Promise.all([
+      transaction.get(v2AccountsRef(userUid)),
+      transaction.get(v2TransactionsRef(userUid))
+    ]);
+    const rootData=rootSnap.data()||{};
+    const remote=buildV2StateFromDocuments(
+      rootData,
+      accountSnap.docs.map(doc=>({...doc.data(),id:doc.id})),
+      transactionSnap.docs.map(doc=>({...doc.data(),id:doc.id}))
+    );
+    const base=normalizeStateShape(baseInput||remote);
+    const local=normalizeStateShape(localInput);
+    const next=options.replace?local:mergeWithRemoteForSave(base,local,remote);
+    assertV2DocumentSizes(next);
+
+    const operations=planV2WriteGroups(remote,next).flat();
+    // Keep normal saves atomic. A mass delete/restore that would exceed
+    // Firestore's transaction write ceiling must fail without partial writes.
+    if(operations.length+1>450){
+      const error=new Error('This change affects more than 449 records and was not saved. Export a backup and perform a controlled maintenance migration instead.');
+      error.code='ledger/write-limit';
+      throw error;
+    }
+    operations.forEach(op=>{
+      const collectionRef=op.collection==='accounts'?v2AccountsRef(userUid):v2TransactionsRef(userUid);
+      const ref=collectionRef.doc(op.id);
+      if(op.type==='set') transaction.set(ref,op.data);
+      else if(op.type==='delete') transaction.delete(ref);
+    });
+    transaction.set(rootRef,{
+      schemaVersion:2,
+      migrationState:'complete',
+      profile:next.profile,
+      revision:(Number.isSafeInteger(rootData.revision)?rootData.revision:0)+1,
+      transactionCount:next.transactions.length,
+      accountCount:v2AccountDocuments(next).length,
+      updatedAt:Date.now(),
+      legacyBackupPath:'siteLedgers/'+userUid
+    },{merge:true});
+    return next;
+  });
+}
+
+function attachV2Listeners(userUid){
+  stopAllLedgerListeners();
+  let rootSnap=null, accountSnap=null, transactionSnap=null;
+  const tryApply=()=>{
+    if(!rootSnap || !accountSnap || !transactionSnap || !currentUser || currentUser.uid!==userUid) return;
+    if(pendingSavesByUid[userUid]>0 || readOfflinePending(userUid)) return;
+    if(!rootSnap.exists){
+      showIntegrityError(new Error('The expanded ledger metadata disappeared. The legacy backup has not been changed.'));
+      return;
+    }
+    try{
+      const rootData=rootSnap.data()||{};
+      if(rootData.schemaVersion!==2 || rootData.migrationState!=='complete'){
+        showIntegrityError(new Error('The expanded ledger is incomplete. Resume migration before editing.'));
+        return;
+      }
+      const accounts=accountSnap.docs.map(doc=>({...doc.data(),id:doc.id}));
+      const transactions=transactionSnap.docs.map(doc=>({...doc.data(),id:doc.id}));
+      const next=buildV2StateFromDocuments(rootData,accounts,transactions);
+      const fromCache=!!(rootSnap.metadata&&rootSnap.metadata.fromCache) ||
+        !!(accountSnap.metadata&&accountSnap.metadata.fromCache) ||
+        !!(transactionSnap.metadata&&transactionSnap.metadata.fromCache);
+      applyLedgerSnapshot(next,fromCache);
+    }catch(e){
+      console.error('Expanded ledger listener validation failed:',e);
+      showIntegrityError(e);
+    }
+  };
+  const onError=e=>{
+    console.error('Expanded ledger listener failed:',e);
+    if(!loaded) showIntegrityError(new Error('The expanded ledger could not be loaded safely. The legacy backup remains preserved.'));
+    else setSyncStatus(navigator.onLine===false?'offline':'error');
+  };
+  const unsubs=[
+    v2RootRef(userUid).onSnapshot({includeMetadataChanges:true},snap=>{rootSnap=snap;tryApply();},onError),
+    v2AccountsRef(userUid).onSnapshot({includeMetadataChanges:true},snap=>{accountSnap=snap;tryApply();},onError),
+    v2TransactionsRef(userUid).onSnapshot({includeMetadataChanges:true},snap=>{transactionSnap=snap;tryApply();},onError)
+  ];
+  v2Unsubscribers=unsubs;
+  stopLedgerListener=()=>{unsubs.forEach(unsub=>{try{unsub();}catch(e){}});v2Unsubscribers=[];};
+}
+
+function attachLegacyListener(userUid){
+  stopAllLedgerListeners();
+  const ref=db.collection('siteLedgers').doc(userUid);
+  stopLedgerListener=ref.onSnapshot({includeMetadataChanges:true},snap=>{
+    if(!currentUser || currentUser.uid!==userUid || storageMode!=='legacy') return;
+    if(pendingSavesByUid[userUid]>0 || readOfflinePending(userUid)) return;
+    if(!snap.exists){
+      showIntegrityError(new Error('The original legacy ledger disappeared. No replacement ledger was created.'));
+      return;
+    }
+    try{ applyLegacySnapshot(snap.data(),!!(snap.metadata&&snap.metadata.fromCache)); }
+    catch(e){ showIntegrityError(e); }
+  },e=>{
+    console.error('Legacy ledger listener failed:',e);
+    if(!loaded) showIntegrityError(new Error('The original ledger could not be loaded safely. No data was replaced.'));
+    else setSyncStatus(navigator.onLine===false?'offline':'error');
+  });
+}
+
+async function flushOfflinePending(userUid){
+  const pending=readOfflinePending(userUid);
+  if(!pending || !pending.local || !currentUser || currentUser.uid!==userUid || !db) return true;
+  if(navigator.onLine===false) return false;
+  try{
+    const local=normalizeStateShape(pending.local);
+    const base=normalizeStateShape(pending.base||local);
+    let result;
+    const v2=await readV2State(userUid,'server');
+    if(v2 && !v2.incomplete){
+      result=pending.mode==='replace'
+        ? await saveV2State(userUid,v2.state,local,{replace:true})
+        : await saveV2State(userUid,base,local);
+    }else{
+      // Freeze the legacy source before reading it. Without this lock, an older
+      // app client could save after the snapshot but before initializeV2Ledger()
+      // marks the root as copying, causing the offline merge to miss that write.
+      const existingRoot=v2?.rootData || {};
+      await v2RootRef(userUid).set({
+        schemaVersion:2,
+        migrationState:'copying',
+        migrationStartedAt:existingRoot.migrationStartedAt || Date.now(),
+        legacyBackupPath:'siteLedgers/'+userUid
+      },{merge:true});
+
+      const legacySnap=await db.collection('siteLedgers').doc(userUid).get({source:'server'});
+      if(legacySnap.exists){
+        const remote=normalizeStateShape(legacySnap.data());
+        const merged=pending.mode==='replace'?local:mergeWithRemoteForSave(base,local,remote);
+        result=await initializeV2Ledger(userUid,merged);
+      }else{
+        result=await initializeV2Ledger(userUid,local);
+      }
+    }
+    clearOfflinePending(userUid);
+    if(currentUser && currentUser.uid===userUid){
+      state=cloneState(result);
+      lastSyncedState=cloneState(result);
+      storageMode='v2';
+      dataIntegrityBlocked=false;
+      dataIntegrityMessage='';
+      attachV2Listeners(userUid);
+      setSyncStatus('synced');
+      render();
+    }
+    return true;
+  }catch(e){
+    console.error('Pending offline synchronization failed:',e);
+    if(currentUser && currentUser.uid===userUid){
+      setSyncStatus(e?.code==='ledger/size-limit'?'error':'offline');
+    }
+    return false;
+  }
+}
+
+function loadState(){
+  loaded=false;
+  lastSyncedState=null;
+  dataIntegrityBlocked=false;
+  dataIntegrityMessage='';
+  storageMode='unknown';
+  if(!currentUser || !db) return;
+  stopAllLedgerListeners();
+
+  const userUid=currentUser.uid;
+  const pending=readOfflinePending(userUid);
+  if(pending && pending.local){
+    try{
+      state=normalizeStateShape(pending.local);
+      lastSyncedState=pending.base?normalizeStateShape(pending.base):cloneState(state);
+      storageMode=pending.storageMode||'unknown';
+      loaded=true;
+      setSyncStatus('offline');
+      render();
+    }catch(e){
+      clearOfflinePending(userUid);
+      showIntegrityError(e);
+    }
+  }
+
+  const loadFrom=async source=>{
+    if(pending && source==='server'){
+      await flushOfflinePending(userUid);
+      return;
+    }
+    const v2=await readV2State(userUid,source);
+    if(v2 && !v2.incomplete){
+      storageMode='v2';
+      state=cloneState(v2.state);
+      lastSyncedState=cloneState(v2.state);
+      loaded=true;
+      setSyncStatus(v2.fromCache?'offline':'synced');
+      render();
+      attachV2Listeners(userUid);
+      return;
+    }
+
+    const legacySnap=await db.collection('siteLedgers').doc(userUid).get({source});
+    if(legacySnap.exists){
+      storageMode='legacy';
+      applyLegacySnapshot(legacySnap.data(),!!(legacySnap.metadata&&legacySnap.metadata.fromCache));
+      attachLegacyListener(userUid);
+      return;
+    }
+
+    if(v2 && v2.incomplete){
+      throw new Error('A previous expanded-ledger migration was interrupted. The original legacy data remains preserved; resume migration to finish.');
+    }
+    if(source==='cache'){
+      throw new Error('No verified ledger is available in this device cache. Reconnect before creating or migrating a ledger.');
+    }
+
+    const fresh={accounts:defaultAccounts(),transactions:[],profile:defaultProfile()};
+    const created=await initializeV2Ledger(userUid,fresh);
+    storageMode='v2';
+    state=cloneState(created);
+    lastSyncedState=cloneState(created);
+    loaded=true;
+    setSyncStatus('synced');
+    render();
+    attachV2Listeners(userUid);
+  };
+
+  const source=navigator.onLine===false?'cache':'server';
+  loadFrom(source).catch(async e=>{
+    console.error('Ledger load failed:',e);
+    if(source==='server'){
+      try{ await loadFrom('cache'); return; }catch(cacheError){ e=cacheError; }
+    }
+    if(!loaded) showIntegrityError(e);
+    else setSyncStatus(navigator.onLine===false?'offline':'error');
+  });
+}
+
+async function beginLedgerMigration(){
+  if(!currentUser || !db) return;
+  const userUid=currentUser.uid;
+  if(navigator.onLine===false){
+    alert('Connect to the internet before migrating. The original ledger will remain unchanged.');
+    return;
+  }
+  if(pendingSavesByUid[userUid]>0 || readOfflinePending(userUid)){
+    alert('Synchronize pending changes before migrating. No database changes were made.');
+    return;
+  }
+  if(!confirm('Site Ledger will freeze legacy writes, download a JSON backup, copy every account and transaction to expanded Firestore storage, and verify the new data. The original siteLedgers document will remain as a read-only recovery copy. Continue?')) return;
+
+  try{
+    setSyncStatus('connecting');
+
+    // Check first so a completed V2 ledger is never accidentally marked as
+    // copying again. Otherwise freeze the legacy source BEFORE fetching it:
+    // older app versions are denied further writes by firestore.rules.
+    const existingV2=await readV2State(userUid,'server');
+    if(!existingV2 || existingV2.incomplete){
+      await v2RootRef(userUid).set({
+        schemaVersion:2,
+        migrationState:'copying',
+        migrationStartedAt:existingV2?.rootData?.migrationStartedAt || Date.now(),
+        legacyBackupPath:'siteLedgers/'+userUid
+      },{merge:true});
+    }
+
+    const legacySnap=await db.collection('siteLedgers').doc(userUid).get({source:'server'});
+    if(!legacySnap.exists) throw new Error('The original legacy ledger could not be found on the server.');
+    const sourceState=normalizeStateShape(legacySnap.data());
+    downloadFile(JSON.stringify(sourceState,null,2),'site_ledger_pre_migration_'+todayStr()+'.json','application/json');
+
+    if(existingV2 && !existingV2.incomplete){
+      if(!ledgerStatesEquivalent(sourceState,existingV2.state)){
+        throw new Error('A completed expanded ledger already exists but differs from the original backup. Automatic migration stopped to avoid overwriting either copy.');
+      }
+      state=cloneState(existingV2.state);
+      lastSyncedState=cloneState(existingV2.state);
+      storageMode='v2';
+      attachV2Listeners(userUid);
+      setSyncStatus('synced');
+      render();
+      alert('The expanded database is already active and matches the preserved legacy data.');
+      return;
+    }
+
+    const migrated=await initializeV2Ledger(userUid,sourceState);
+    state=cloneState(migrated);
+    lastSyncedState=cloneState(migrated);
+    storageMode='v2';
+    dataIntegrityBlocked=false;
+    dataIntegrityMessage='';
+    attachV2Listeners(userUid);
+    setSyncStatus('synced');
+    render();
+    alert('Database migration completed and verified. The original Firestore document and downloaded JSON backup were preserved.');
+  }catch(e){
+    console.error('Database migration failed:',e);
+    storageMode='legacy';
+    setSyncStatus('error');
+    alert('Migration did not complete: '+(e?.message||'Unknown error')+'\n\nThe original siteLedgers document has not been deleted or modified. It is read-only while migration is marked copying; retry safely to resume.');
+    render();
+  }
+}
+
+async function saveState(options={}){
+  if(!currentUser || !db){
+    setSyncStatus('error');
+    return false;
+  }
+  const userUid=currentUser.uid;
+  const baseForSave=cloneState(lastSyncedState||state);
+  const localForSave=normalizeStateShape(cloneState(state));
+  try{ assertV2DocumentSizes(localForSave); }
+  catch(e){
+    setSyncStatus('error');
+    alert(e?.message||'The ledger contains a document that is too large to save safely.');
+    return false;
+  }
+
+  pendingSavesByUid[userUid]=(pendingSavesByUid[userUid]||0)+1;
+  const task=saveQueue.then(async()=>{
+    setSyncStatus(navigator.onLine===false?'offline':'connecting');
+    try{
+      if(navigator.onLine===false){
+        const existing=readOfflinePending(userUid);
+        const mode=options.replace===true||existing?.mode==='replace'?'replace':'merge';
+        const payload=pendingChangesSummary(baseForSave,localForSave,mode);
+        if(!writeOfflinePending(userUid,payload)) throw new Error('Offline storage is unavailable; changes cannot be safely queued.');
+        saveOutcomeByUid[userUid]='offline';
+        if(currentUser&&currentUser.uid===userUid){setSyncStatus('offline');render();}
+        return true;
+      }
+      if(storageMode!=='v2'){
+        const error=new Error('Migrate the existing ledger to expanded storage before editing. Your original data is still available and has not been changed.');
+        error.code='ledger/migration-required';
+        throw error;
+      }
+      const merged=await saveV2State(userUid,baseForSave,localForSave,{replace:options.replace===true});
+      clearOfflinePending(userUid);
+      saveOutcomeByUid[userUid]='synced';
+      if(currentUser&&currentUser.uid===userUid){
+        state=cloneState(merged);
+        lastSyncedState=cloneState(merged);
+        dataIntegrityBlocked=false;
+        render();
+      }
+      return true;
+    }catch(e){
+      console.error('Save failed:',e);
+      if(e?.code==='ledger/migration-required'){
+        saveOutcomeByUid[userUid]='error';
+        if(currentUser&&currentUser.uid===userUid){setSyncStatus('migration');alert(e.message);}
+        return false;
+      }
+      if(e?.code==='ledger/write-limit'){
+        saveOutcomeByUid[userUid]='error';
+        if(currentUser&&currentUser.uid===userUid){setSyncStatus('error');alert(e.message);}
+        return false;
+      }
+      const canQueue=e&&(e.code==='unavailable'||e.code==='deadline-exceeded'||navigator.onLine===false);
+      if(canQueue){
+        const existing=readOfflinePending(userUid);
+        const mode=options.replace===true||existing?.mode==='replace'?'replace':'merge';
+        if(writeOfflinePending(userUid,pendingChangesSummary(baseForSave,localForSave,mode))){
+          saveOutcomeByUid[userUid]='offline';
+          if(currentUser&&currentUser.uid===userUid)setSyncStatus('offline');
+          return true;
+        }
+      }
+      saveOutcomeByUid[userUid]='error';
+      if(currentUser&&currentUser.uid===userUid)setSyncStatus('error');
+      return false;
+    }
+  }).finally(()=>{
+    pendingSavesByUid[userUid]=Math.max(0,(pendingSavesByUid[userUid]||1)-1);
+    if(currentUser&&currentUser.uid===userUid&&pendingSavesByUid[userUid]===0){
+      const outcome=saveOutcomeByUid[userUid];
+      if(readOfflinePending(userUid)||navigator.onLine===false||outcome==='offline')setSyncStatus('offline');
+      else if(outcome==='error')setSyncStatus(storageMode==='legacy'?'migration':'error');
+      else setSyncStatus(storageMode==='legacy'?'migration':'synced');
+    }
+  });
+  saveQueue=task.then(()=>undefined,()=>undefined);
+  return task;
+}
+
+function setSyncStatus(mode){
+  const el = document.getElementById('syncStatus');
+  if(!el) return;
+  if(mode === 'synced'){ el.textContent = '● synced to your Google account'; el.style.color = '#7FC4B3'; }
+  else if(mode === 'offline'){ el.textContent = '● saved locally — will sync when online'; el.style.color = '#D6B56D'; }
+  else if(mode === 'error'){ el.textContent = '● sync error — check your internet connection'; el.style.color = '#E39C8D'; }
+  else if(mode === 'migration'){ el.textContent = '● database migration required'; el.style.color = '#D6B56D'; }
+  else { el.textContent = '○ connecting…'; el.style.color = '#B9B4A2'; }
+}
+
+/* ---------------- Account helpers ---------------- */
+
+function accountsFor(section){
+  if(section === 'engineer') return [];
+  return state.accounts[section] || [];
+}
+function accountName(section, accountId){
+  if(section === 'engineer') return 'Engineer';
+  const list = state.accounts[section] || [];
+  const a = list.find(x => x.id === accountId);
+  return a ? a.name : '(deleted)';
+}
+function subLedgerLabel(sub){ return sub === 'project' ? 'Engineer Selavu' : 'Client Selavu'; }
+function accountLabel(section, accountId, subLedger){
+  if(section === 'engineer') return 'Engineer';
+  if(section === 'client') return accountName(section, accountId) + ' — ' + subLedgerLabel(subLedger);
+  return accountName(section, accountId) + ' (' + SECTION_LABELS[section] + ')';
+}
+function clientFlatName(clientId, subLedger){
+  // Engineer requested: "Sampath" = Engineer Selavu, "Sampath 2" = Client Selavu
+  const name = accountName('client', clientId);
+  return subLedger === 'client' ? name + ' 2' : name;
+}
+function flattenedClientList(){
+  // Every client appears twice: once as itself (Engineer Selavu) and once as "Name 2" (Client Selavu)
+  const out = [];
+  accountsFor('client').forEach(c => {
+    out.push({ value: c.id + ':project', label: clientFlatName(c.id, 'project') });
+    out.push({ value: c.id + ':client', label: clientFlatName(c.id, 'client') });
+  });
+  return out;
+}
+function linkedClientNameFor(tx){
+  if(!tx.linkGroupId) return null;
+  const sib = state.transactions.find(o => o.linkGroupId === tx.linkGroupId && o.section === 'client');
+  return sib ? accountName('client', sib.accountId) : null;
+}
+function primarySiblingLabelFor(tx){
+  if(!tx.linkGroupId) return null;
+  const primary = state.transactions.find(o => o.linkGroupId === tx.linkGroupId && o.auto === false);
+  if(!primary || primary.id === tx.id) return null;
+  return accountLabel(primary.section, primary.accountId, primary.subLedger);
+}
+function siblingLabelsFor(tx){
+  if(!tx.linkGroupId) return [];
+  return state.transactions
+    .filter(o => o.linkGroupId === tx.linkGroupId && o.id !== tx.id)
+    .map(o => accountLabel(o.section, o.accountId, o.subLedger));
+}
+
+async function addAccount(section, name){
+  name = name.trim();
+  if(!name) return;
+  const list = state.accounts[section];
+  if(list.some(a => a.name.toLowerCase() === name.toLowerCase())){
+    alert("'" + name + "' already exists in " + SECTION_LABELS[section] + ".");
+    return;
+  }
+  const previous = cloneState(state);
+  const acc = { id: uid('a'), name };
+  list.push(acc);
+  const ok = await saveState();
+  if(!ok){
+    state = previous;
+    alert('The new account could not be synchronized to Firebase. No account was added.');
+    render();
+    return;
+  }
+  activeView = section + ':' + acc.id + (section === 'client' ? ':client' : ':');
+  render();
+}
+
+async function deleteAccount(section, accountId){
+  const name = accountName(section, accountId);
+  const accountTx = state.transactions.filter(t => t.section === section && t.accountId === accountId);
+  const ownedGroupIds = new Set(accountTx.filter(t => t.auto !== true && t.linkGroupId).map(t => t.linkGroupId));
+  const mirrorOnlyCount = accountTx.filter(t => t.auto === true).length;
+  const message = mirrorOnlyCount > 0 && ownedGroupIds.size === 0
+    ? `Delete '${name}' and its ${accountTx.length} entrie(s)?\n\nThese are linked copies, so the original transactions in other ledgers will be kept.\n\nThis can't be undone.`
+    : ownedGroupIds.size > 0
+      ? `Delete '${name}' and its ${accountTx.length} entrie(s)?\n\n${ownedGroupIds.size} linked transaction group(s) will also be removed because this account contains the original entries.\nAny mirrored entries that belong to other source transactions will be kept.\n\nThis can't be undone.`
+      : `Delete '${name}' and its ${accountTx.length} entrie(s)?\n\nThis can't be undone.`;
+  if(!confirm(message)) return;
+
+  const previous = cloneState(state);
+  state.accounts[section] = state.accounts[section].filter(a => a.id !== accountId);
+  state.transactions = state.transactions.filter(t => {
+    if(t.section === section && t.accountId === accountId) return false;
+    if(t.linkGroupId && ownedGroupIds.has(t.linkGroupId)) return false;
+    return true;
+  });
+  activeView = 'summary';
+  const ok = await saveState();
+  if(!ok){
+    state = previous;
+    alert('The account deletion could not be synchronized. No deletion was kept.');
+  }
+  render();
+}
+
+/* ---------------- Transactions ---------------- */
+
+function compareTransactions(a, b){
+  if(a.date !== b.date) return a.date > b.date ? 1 : -1;
+  const ac = Number.isFinite(a.createdAt) ? a.createdAt : Number.POSITIVE_INFINITY;
+  const bc = Number.isFinite(b.createdAt) ? b.createdAt : Number.POSITIVE_INFINITY;
+  if(ac !== bc) return ac - bc;
+  // Deterministic tie-breaker for same-day transactions created on the same
+  // millisecond or for legacy rows without createdAt.
+  return String(a.id).localeCompare(String(b.id));
+}
+
+function txFor(section, accountId, subLedger){
+  return state.transactions
+    .filter(t => t.section === section && (section === 'engineer' || t.accountId === accountId) && (section !== 'client' || t.subLedger === subLedger))
+    .sort(compareTransactions);
+}
+
+function totalsFromTransactions(tx){
+  let creditPaise = 0, debitPaise = 0;
+  tx.forEach(t => {
+    const paise = toPaise(t.amount);
+    if(t.type === 'Credit') creditPaise = addPaiseSafe(creditPaise, paise);
+    else debitPaise = addPaiseSafe(debitPaise, paise);
+  });
+  const balancePaise = creditPaise - debitPaise;
+  if(!Number.isSafeInteger(balancePaise)) throw new Error('Financial balance is outside the supported range.');
+  return { credit:fromPaise(creditPaise), debit:fromPaise(debitPaise), balance:fromPaise(balancePaise) };
+}
+
+function totalsFor(section, accountId, subLedger){
+  return totalsFromTransactions(txFor(section, accountId, subLedger));
+}
+
+function filteredTransactions(tx, filter){
+  return filter === 'all' ? tx.slice() : tx.filter(t => t.date === filter);
+}
+
+function netDisplay(totals){
+  if(totals.balance > 0) return { label:'Net Credit', value:fmt(totals.balance), className:'pos' };
+  if(totals.balance < 0) return { label:'Net Debit', value:fmt(Math.abs(totals.balance)), className:'neg' };
+  return { label:'Net', value:fmt(0), className:'' };
+}
+
+function totalsThroughDate(tx, date){
+  return totalsFromTransactions(tx.filter(t => t.date <= date));
+}
+function totalsBeforeDate(tx, date){
+  return totalsFromTransactions(tx.filter(t => t.date < date));
+}
+function openingBalanceBeforeDate(tx, date){
+  return totalsBeforeDate(tx, date).balance;
+}
+
+function ledgerPeriodMetrics(tx, filter){
+  const ordered = sortTransactions(tx);
+  const visible = filteredTransactions(ordered, filter);
+  const period = totalsFromTransactions(visible);
+  const opening = filter === 'all' ? 0 : openingBalanceBeforeDate(ordered, filter);
+  const closingPaise = filter === 'all'
+    ? toPaise(period.balance)
+    : addPaiseSafe(toPaise(opening), toPaise(period.balance));
+  return { visible, period, opening, closing:fromPaise(closingPaise) };
+}
+
+function ledgerDateMetrics(tx, date){
+  const ordered = sortTransactions(tx);
+  const daily = totalsFromTransactions(ordered.filter(t => t.date === date));
+  const opening = openingBalanceBeforeDate(ordered, date);
+  const closing = fromPaise(addPaiseSafe(toPaise(opening), toPaise(daily.balance)));
+  return { daily, opening, closing };
+}
+
+function closingBalanceDisplay(balance){
+  return {
+    label:'Net balance',
+    value:fmtSigned(balance),
+    className: balance > 0 ? 'pos' : (balance < 0 ? 'neg' : '')
+  };
+}
+
+
+function dateGroupKey(prefix, section, accountId, subLedger, date){
+  return [prefix, section || '', accountId || '', subLedger || '', date].join('|');
+}
+
+function setAccountDatesExpanded(section, accountId, subLedger, open){
+  const tx = filteredTransactions(txFor(section, accountId, subLedger), dateFilter);
+  [...new Set(tx.map(t => t.date))].forEach(date => {
+    accountDateExpanded[dateGroupKey('account', section, accountId, subLedger, date)] = open;
+  });
+  renderAccountPage(section, accountId, subLedger);
+}
+
+function overallTotals(){
+  // Count only real/typed transactions. Automatic mirrors are ledger copies,
+  // not additional business cash movements.
+  return totalsFromTransactions(state.transactions.filter(t => !t.auto));
+}
+
+function sectionGrandTotal(section){
+  let creditPaise = 0, debitPaise = 0;
+  if(section === 'client'){
+    accountsFor('client').forEach(a => {
+      const cs = totalsFor('client', a.id, 'client');
+      const es = totalsFor('client', a.id, 'project');
+      creditPaise = addPaiseSafe(creditPaise, addPaiseSafe(toPaise(cs.credit), toPaise(es.credit)));
+      debitPaise = addPaiseSafe(debitPaise, addPaiseSafe(toPaise(cs.debit), toPaise(es.debit)));
+    });
+  }else{
+    accountsFor(section).forEach(a => {
+      const t = totalsFor(section, a.id, null);
+      creditPaise = addPaiseSafe(creditPaise, toPaise(t.credit));
+      debitPaise = addPaiseSafe(debitPaise, toPaise(t.debit));
+    });
+  }
+  const balancePaise = creditPaise - debitPaise;
+  if(!Number.isSafeInteger(balancePaise)) throw new Error('Section balance is outside the supported range.');
+  return { credit:fromPaise(creditPaise), debit:fromPaise(debitPaise), balance:fromPaise(balancePaise) };
+}
+
+function readEntryAmount(inputId, label){
+  const raw = String(document.getElementById(inputId)?.value ?? '').trim();
+  if(raw === '') return null;
+  const value = Number(raw);
+  if(!Number.isFinite(value) || value <= 0) throw new Error(`${label} amount must be a valid number greater than zero.`);
+  return normalizeMoney(value);
+}
+
+function ensureAccountExists(section, accountId, label){
+  if(!accountId) return;
+  const exists = accountsFor(section).some(a => a.id === accountId);
+  if(!exists) throw new Error(`The selected ${label} account no longer exists.`);
+}
+
+async function saveDailyEntry(){
+  if(entrySaveInProgress) return;
+  const previousState = cloneState(state);
+  entrySaveInProgress = true;
+  const saveBtn = document.getElementById('saveEntriesBtn');
+  if(saveBtn){ saveBtn.disabled = true; saveBtn.textContent = 'Saving…'; }
+
+  try{
+    const date = document.getElementById('de_date').value || todayStr();
+    if(!isValidDateString(date)) throw new Error('Please enter a valid date.');
+
+    const clientSel = document.getElementById('de_client_account').value;
+    const sharedClientId = clientSel ? clientSel.split(':')[0] : '';
+    const sharedClientSub = clientSel ? clientSel.split(':')[1] : '';
+    ensureAccountExists('client', sharedClientId, 'client');
+    if(sharedClientId && !['client','project'].includes(sharedClientSub)) throw new Error('The selected client ledger is invalid.');
+
+    const labourAcc = document.getElementById('de_labour_account').value;
+    const materialAcc = document.getElementById('de_material_account').value;
+    const supplierAcc = document.getElementById('de_supplier_account').value;
+    const linkSupplier = document.getElementById('de_material_link_supplier').value;
+    ensureAccountExists('labour', labourAcc, 'labour');
+    ensureAccountExists('material', materialAcc, 'material');
+    ensureAccountExists('supplier', supplierAcc, 'supplier');
+    ensureAccountExists('supplier', linkSupplier, 'supplier');
+
+    // Validate every amount before mutating state so an invalid field can never
+    // leave a partially-created batch in memory.
+    const clientAmt = readEntryAmount('de_client_amount', 'Client');
+    const labourAmt = readEntryAmount('de_labour_amount', 'Labour');
+    const materialAmt = readEntryAmount('de_material_amount', 'Material');
+    const supplierAmt = readEntryAmount('de_supplier_amount', 'Supplier');
+    const engineerAmt = readEntryAmount('de_engineer_amount', 'Engineer');
+
+    // Never silently discard a typed amount just because its account selector
+    // was left blank. Every entered financial amount must have an explicit
+    // destination ledger, or the entire save is blocked before state mutation.
+    if(clientAmt !== null && !clientSel) throw new Error('Select a client account before entering a Client amount.');
+    if(labourAmt !== null && !labourAcc) throw new Error('Select a labour account before entering a Labour amount.');
+    if(materialAmt !== null && !materialAcc) throw new Error('Select a material account before entering a Material amount.');
+    if(supplierAmt !== null && !supplierAcc) throw new Error('Select a supplier account before entering a Supplier amount.');
+    if(linkSupplier && materialAmt === null) throw new Error('A supplier can only be linked when a Material amount is entered.');
+
+    const sameSupplierPurchase = linkSupplier && supplierAcc && linkSupplier === supplierAcc &&
+      materialAmt !== null && supplierAmt !== null &&
+      toPaise(materialAmt) === toPaise(supplierAmt) && pendingMaterialType === pendingSupplierType;
+    if(sameSupplierPurchase){
+      const proceed = confirm('This save records the same supplier amount twice: once as a Material purchase linked to the supplier, and once as a separate Supplier entry.\n\nContinue anyway?');
+      if(!proceed) return;
+    }
+
+    let savedCount = 0;
+    let createdAt = Date.now();
+
+    // --- CLIENT block (direct entry into whichever ledger was selected) ---
+    if(clientSel && clientAmt !== null){
+      const [cid, csub] = clientSel.split(':');
+      state.transactions.push({
+        id: uid('t'), date, section:'client', accountId:cid, subLedger:csub,
+        type: pendingClientType, amount:clientAmt, notes:document.getElementById('de_client_notes').value.trim(),
+        linkGroupId:uid('lg'), auto:false, createdAt:createdAt++
+      });
+      savedCount++;
+    }
+
+    // --- LABOUR block ---
+    if(labourAcc && labourAmt !== null){
+      const lg = uid('lg');
+      const notes = document.getElementById('de_labour_notes').value.trim();
+      state.transactions.push({ id:uid('t'), date, section:'labour', accountId:labourAcc, subLedger:null, type:pendingLabourType, amount:labourAmt, notes, linkGroupId:lg, auto:false, createdAt:createdAt++ });
+      state.transactions.push({ id:uid('t'), date, section:'engineer', accountId:null, subLedger:null, type:pendingLabourType, amount:labourAmt, notes:notes || ('Labour: ' + accountName('labour', labourAcc)), linkGroupId:lg, auto:true, createdAt:createdAt++ });
+      if(sharedClientId){
+        state.transactions.push({ id:uid('t'), date, section:'client', accountId:sharedClientId, subLedger:'project', type:pendingLabourType, amount:labourAmt, notes:notes || ('From Labour: ' + accountName('labour', labourAcc)), linkGroupId:lg, auto:true, createdAt:createdAt++ });
+      }
+      savedCount++;
+    }
+
+    // --- MATERIAL block ---
+    if(materialAcc && materialAmt !== null){
+      const lg = uid('lg');
+      const notes = document.getElementById('de_material_notes').value.trim();
+      state.transactions.push({ id:uid('t'), date, section:'material', accountId:materialAcc, subLedger:null, type:pendingMaterialType, amount:materialAmt, notes, linkGroupId:lg, auto:false, createdAt:createdAt++ });
+      state.transactions.push({ id:uid('t'), date, section:'engineer', accountId:null, subLedger:null, type:pendingMaterialType, amount:materialAmt, notes:notes || ('Material: ' + accountName('material', materialAcc)), linkGroupId:lg, auto:true, createdAt:createdAt++ });
+      if(sharedClientId){
+        state.transactions.push({ id:uid('t'), date, section:'client', accountId:sharedClientId, subLedger:'project', type:pendingMaterialType, amount:materialAmt, notes:notes || ('From Material: ' + accountName('material', materialAcc)), linkGroupId:lg, auto:true, createdAt:createdAt++ });
+      }
+      if(linkSupplier){
+        state.transactions.push({ id:uid('t'), date, section:'supplier', accountId:linkSupplier, subLedger:null, type:pendingMaterialType, amount:materialAmt, notes:notes || ('Material: ' + accountName('material', materialAcc)), linkGroupId:lg, auto:true, createdAt:createdAt++ });
+      }
+      savedCount++;
+    }
+
+    // --- SUPPLIER block ---
+    if(supplierAcc && supplierAmt !== null){
+      const lg = uid('lg');
+      const notes = document.getElementById('de_supplier_notes').value.trim();
+      state.transactions.push({ id:uid('t'), date, section:'supplier', accountId:supplierAcc, subLedger:null, type:pendingSupplierType, amount:supplierAmt, notes, linkGroupId:lg, auto:false, createdAt:createdAt++ });
+      state.transactions.push({ id:uid('t'), date, section:'engineer', accountId:null, subLedger:null, type:pendingSupplierType, amount:supplierAmt, notes:notes || ('Supplier: ' + accountName('supplier', supplierAcc)), linkGroupId:lg, auto:true, createdAt:createdAt++ });
+      if(sharedClientId){
+        state.transactions.push({ id:uid('t'), date, section:'client', accountId:sharedClientId, subLedger:'project', type:pendingSupplierType, amount:supplierAmt, notes:notes || ('From Supplier: ' + accountName('supplier', supplierAcc)), linkGroupId:lg, auto:true, createdAt:createdAt++ });
+      }
+      savedCount++;
+    }
+
+    // --- ENGINEER block ---
+    if(engineerAmt !== null){
+      state.transactions.push({ id:uid('t'), date, section:'engineer', accountId:null, subLedger:null, type:pendingEngineerType, amount:engineerAmt, notes:document.getElementById('de_engineer_notes').value.trim(), linkGroupId:uid('lg'), auto:false, createdAt:createdAt++ });
+      savedCount++;
+    }
+
+    if(savedCount === 0){
+      alert('Enter an amount in at least one section.');
+      return;
+    }
+
+    const ok = await saveState();
+    if(!ok){
+      state = previousState;
+      render();
+      alert('The entries could not be saved to Firebase. No entries were added. Please fix the connection and try again.');
+      return;
+    }
+
+    presetAccount = null;
+    alert(savedCount + ' entr' + (savedCount>1?'ies':'y') + ' saved.' + (sharedClientId ? ' Linked to ' + accountName('client', sharedClientId) + "'s project." : ''));
+    render();
+  }catch(e){
+    state = previousState;
+    render();
+    alert(e?.message || 'The entries could not be saved. No entries were added.');
+  }finally{
+    entrySaveInProgress = false;
+    const btn = document.getElementById('saveEntriesBtn');
+    if(btn){ btn.disabled = false; btn.textContent = 'Save entries'; }
+  }
+}
+
+async function deleteTransaction(id){
+  const tx = state.transactions.find(t => t.id === id);
+  if(!tx) return;
+  const siblings = state.transactions.filter(t => t.linkGroupId && t.linkGroupId === tx.linkGroupId && t.id !== tx.id);
+  const previous = cloneState(state);
+
+  if(!tx.auto && siblings.length > 0){
+    const names = siblings.map(s => accountLabel(s.section, s.accountId, s.subLedger)).join(', ');
+    const ok = confirm(`This is the original transaction and it is linked to: ${names}.\n\nDeleting the original will also remove its automatic mirror entries.\n\nContinue?`);
+    if(!ok) return;
+    state.transactions = state.transactions.filter(t => t.linkGroupId !== tx.linkGroupId);
+  }else if(tx.auto && siblings.length > 0){
+    const deleteAll = confirm(`This linked copy is also recorded in: ${siblings.map(s => accountLabel(s.section, s.accountId, s.subLedger)).join(', ')}.\n\nOK = delete the original transaction and every linked copy\nCancel = remove only this linked copy`);
+    if(deleteAll){
+      state.transactions = state.transactions.filter(t => t.linkGroupId !== tx.linkGroupId);
+    }else{
+      state.transactions = state.transactions.filter(t => t.id !== tx.id);
+    }
+  }else{
+    const ok = confirm('Delete this transaction? This cannot be undone.');
+    if(!ok) return;
+    state.transactions = state.transactions.filter(t => t.id !== tx.id);
+  }
+
+  const ok = await saveState();
+  if(!ok){
+    state = previous;
+    alert('The deletion could not be synchronized. No deletion was kept.');
+  }
+  render();
+}
+
+/* ---------------- View routing ---------------- */
+
+function parseView(view){
+  if(view === 'entry' || view === 'summary' || view === 'all' || view === 'profile'){
+    return { kind: view };
+  }
+  const parts = view.split(':');
+  return { kind:'account', section: parts[0], accountId: parts[1] || null, subLedger: parts[2] || null };
+}
+
+function goTo(view){
+  if(view !== activeView) dateFilter = todayStr();
+  activeView = view;
+  render();
+}
+function setDateFilter(value){
+  if(value !== 'all' && !isValidDateString(value)) return;
+  dateFilter = value;
+  render();
+}
+
+function render(){
+  if(!loaded) return;
+  if(dataIntegrityBlocked){
+    document.getElementById('statCredit').textContent = '—';
+    document.getElementById('statDebit').textContent = '—';
+    document.getElementById('statBalance').textContent = '—';
+    const safeSidebar = document.getElementById('sidebar');
+    if(safeSidebar){
+      safeSidebar.innerHTML = `<div class="integrity-sidebar"><strong>Ledger locked</strong><span>Safety validation failed.</span></div>`;
+    }
+    const safeName = document.getElementById('excelNameBox');
+    const safeFormula = document.getElementById('excelFormulaValue');
+    const safeView = document.getElementById('excelStatusView');
+    const safeFilter = document.getElementById('excelStatusFilter');
+    if(safeName) safeName.textContent = 'Locked';
+    if(safeFormula) safeFormula.textContent = 'Ledger safety check blocked normal editing';
+    if(safeView) safeView.textContent = 'Locked · data validation failed';
+    if(safeFilter) safeFilter.textContent = 'No edits allowed';
+    const cachedBackupAction = lastSyncedState
+      ? '<button type="button" class="ghost" onclick="downloadBackup()">Download cached ledger backup (.json)</button>'
+      : '';
+    document.getElementById('mainContent').innerHTML = `
+      <div class="integrity-block">
+        <div class="integrity-title">Ledger safety check blocked normal editing</div>
+        <p>${escapeHtml(dataIntegrityMessage || 'The stored ledger data could not be validated safely.')}</p>
+        <p>No existing remote data has been replaced. Resolve the data issue or restore a verified JSON backup before continuing.</p>
+        ${cachedBackupAction}
+      </div>`;
+    return;
+  }
+  const overall = overallTotals();
+  document.getElementById('statCredit').textContent = fmt(overall.credit);
+  document.getElementById('statDebit').textContent = fmt(overall.debit);
+  document.getElementById('statBalance').textContent = fmt(overall.balance);
+
+  renderSidebar();
+  renderExcelChrome();
+  const v = parseView(activeView);
+  if(v.kind === 'entry') renderDailyEntry();
+  else if(v.kind === 'summary') renderSummary();
+  else if(v.kind === 'all') renderAllEntries();
+  else if(v.kind === 'profile') renderProfile();
+  else renderAccountPage(v.section, v.accountId, v.subLedger);
+
+  const mainHost=document.getElementById('mainContent');
+  const sidebarHost=document.getElementById('sidebar');
+  const sheetTabsHost=document.getElementById('sheetTabs');
+  if(storageMode === 'legacy'){
+    // Legacy ledgers are read-only until migration. Keep the existing screen
+    // visible for review, but make every control inert except the migration
+    // and backup actions in the notice below.
+    if(sidebarHost) sidebarHost.setAttribute('inert','');
+    if(sheetTabsHost) sheetTabsHost.setAttribute('inert','');
+    const notice = `
+      <div class="integrity-block no-print" style="max-width:none; margin:0 0 16px; padding:14px 16px;">
+        <div class="integrity-title" style="font-size:16px;">Database migration required</div>
+        <p>Your ledger is displayed read-only. Account changes and entries are paused until backup and migration have been verified.</p>
+        <p>The original Firestore document will be kept as a recovery copy. A JSON backup will also be downloaded before migration.</p>
+        <button type="button" onclick="beginLedgerMigration()">Back up &amp; migrate database</button>
+        <button type="button" class="ghost" onclick="downloadBackup()">Download JSON backup</button>
+      </div>`;
+    if(mainHost){
+      const currentPage=mainHost.innerHTML;
+      mainHost.innerHTML='<div id="legacyReadOnlyContent" inert>'+currentPage+'</div>'+notice;
+    }
+  }else{
+    if(sidebarHost) sidebarHost.removeAttribute('inert');
+    if(sheetTabsHost) sheetTabsHost.removeAttribute('inert');
+  }
+}
+
+
+function renderExcelChrome(){
+  const v = parseView(activeView);
+  const labels = {
+    entry:'Daily Entry', summary:'Summary', all:'All Entries', profile:'Profile'
+  };
+  let title = labels[v.kind] || '';
+  if(v.kind === 'account'){
+    title = v.section === 'engineer' ? 'Engineer' : (v.section === 'client' ? clientFlatName(v.accountId, v.subLedger || 'project') : accountName(v.section, v.accountId));
+  }
+  const nameBox = document.getElementById('excelNameBox');
+  const formulaValue = document.getElementById('excelFormulaValue');
+  const statusView = document.getElementById('excelStatusView');
+  const statusFilter = document.getElementById('excelStatusFilter');
+  if(nameBox) nameBox.textContent = title || 'Site Ledger';
+  if(formulaValue) formulaValue.textContent = v.kind === 'account' ? ('Account: ' + title) : title;
+  if(statusView) statusView.textContent = 'Ready · ' + title;
+  if(statusFilter) statusFilter.textContent = dateFilter === 'all' ? 'All dates' : ('Filter: ' + dateFilter);
+
+  ['ribbonEntry','ribbonSummary','ribbonAll','ribbonProfile'].forEach(id => {
+    const el = document.getElementById(id);
+    if(el) el.classList.remove('active');
+  });
+  const ribbonMap = {entry:'ribbonEntry', summary:'ribbonSummary', all:'ribbonAll', profile:'ribbonProfile'};
+  const activeRibbon = ribbonMap[v.kind];
+  if(activeRibbon){ const el = document.getElementById(activeRibbon); if(el) el.classList.add('active'); }
+
+  const tabs = document.getElementById('sheetTabs');
+  if(!tabs) return;
+  const items = [
+    {view:'entry', label:'Daily Entry'},
+    {view:'summary', label:'Summary'},
+    {view:'all', label:'All Entries'},
+    {view:'profile', label:'Profile'}
+  ];
+  if(v.kind === 'account'){
+    items.push({view:activeView, label:title});
+  }
+  tabs.innerHTML = items.map(item => `<button class="sheet-tab ${item.view===activeView?'active':''}" onclick="goTo('${escapeJs(item.view)}')"><span class="dot"></span>${escapeHtml(item.label)}</button>`).join('');
+}
+
+function exportCurrentPdf(){
+  const v = parseView(activeView);
+  if(v.kind === 'summary') return printSummaryReport();
+  if(v.kind === 'all') return printReport('all');
+  if(v.kind === 'profile') return printSummaryReport();
+  if(v.kind === 'account') return printAccountReport(v.section, v.accountId, v.subLedger);
+  return printSummaryReport();
+}
+
+/* ---------------- Sidebar ---------------- */
+
+function renderSidebar(){
+  const v = parseView(activeView);
+  const sb = document.getElementById('sidebar');
+
+  let html = `<div class="workbook-pane-title"><span>WORKBOOK</span><span>${currentUser ? escapeHtml(currentUser.displayName || currentUser.email || 'Ledger') : 'Ledger'}</span></div>
+  <div class="nav-top">
+    <div class="nav-item ${activeView==='entry'?'active':''}" onclick="goTo('entry')">🖊 &nbsp;Daily Entry</div>
+    <div class="nav-item ${activeView==='summary'?'active':''}" onclick="goTo('summary')">📊 &nbsp;Summary</div>
+    <div class="nav-item ${activeView==='all'?'active':''}" onclick="goTo('all')">📋 &nbsp;All Entries</div>
+    <div class="nav-item ${activeView==='profile'?'active':''}" onclick="goTo('profile')">⚙ &nbsp;Profile</div>
+  </div>`;
+
+  ['labour','material','supplier','client'].forEach(section => {
+    const open = expandedSections[section];
+    const secTotal = sectionGrandTotal(section);
+    html += `<details class="section-group" ${open?'open':''} ontoggle="expandedSections['${section}']=this.open;">
+      <summary class="section-head">
+        <span><span class="caret">▶</span> ${SECTION_LABELS[section].toUpperCase()}</span>
+        <span class="bal ${secTotal.balance>=0?'pos':'neg'}" style="font-weight:600;">${fmt(secTotal.balance)}</span>
+      </summary>
+      <div class="section-body">`;
+
+    if(section === 'client'){
+      flattenedClientList().forEach(opt => {
+        const [cid, csub] = opt.value.split(':');
+        const isActive = v.kind === 'account' && v.section === 'client' && v.accountId === cid && v.subLedger === csub;
+        const t = totalsFor('client', cid, csub);
+        html += `<div class="nav-item ${isActive?'active':''}" onclick="goTo('client:${cid}:${csub}')">
+          <span>${escapeHtml(opt.label)}</span><span class="bal ${t.balance>=0?'pos':'neg'}">${fmt(t.balance)}</span>
+        </div>`;
+      });
+    } else {
+      accountsFor(section).forEach(a => {
+        const isActive = v.kind === 'account' && v.section === section && v.accountId === a.id;
+        const t = totalsFor(section, a.id, null);
+        html += `<div class="nav-item ${isActive?'active':''}" onclick="goTo('${section}:${a.id}:')">
+          <span>${escapeHtml(a.name)}</span><span class="bal ${t.balance>=0?'pos':'neg'}">${fmt(t.balance)}</span>
+        </div>`;
+      });
+    }
+
+    html += `</div>
+      <div class="add-account-row">
+        <input type="text" id="add_${section}" placeholder="New ${SECTION_LABELS[section].toLowerCase()}…">
+        <button class="small" onclick="handleAddAccount('${section}')">+</button>
+      </div>
+    </details>`;
+  });
+
+  const engBal = totalsFor('engineer', null, null).balance;
+  html += `<div class="section-group">
+    <div class="nav-item ${v.kind==='account' && v.section==='engineer' ? 'active':''}" onclick="goTo('engineer::')">
+      <span>⚒ &nbsp;ENGINEER</span><span class="bal ${engBal>=0?'pos':'neg'}">${fmt(engBal)}</span>
+    </div>
+  </div>`;
+
+  sb.innerHTML = html;
+
+  ['labour','material','supplier','client'].forEach(section => {
+    const input = document.getElementById('add_' + section);
+    if(input) input.addEventListener('keydown', e => { if(e.key === 'Enter') handleAddAccount(section); });
+  });
+}
+
+function handleAddAccount(section){
+  const input = document.getElementById('add_' + section);
+  addAccount(section, input.value);
+}
+
+/* ---------------- Daily Entry page ---------------- */
+
+function setEntryType(block, type){
+  if(block === 'client') pendingClientType = type;
+  else if(block === 'labour') pendingLabourType = type;
+  else if(block === 'material') pendingMaterialType = type;
+  else if(block === 'supplier') pendingSupplierType = type;
+  else if(block === 'engineer') pendingEngineerType = type;
+  renderDailyEntry();
+}
+
+function typeToggleHTML(block, current){
+  return `<div class="type-toggle">
+    <button type="button" class="${current==='Credit'?'active credit':''}" onclick="setEntryType('${block}','Credit')">Credit</button>
+    <button type="button" class="${current==='Debit'?'active debit':''}" onclick="setEntryType('${block}','Debit')">Debit</button>
+  </div>`;
+}
+
+function renderDailyEntry(){
+  const dateVal = document.getElementById('de_date') ? document.getElementById('de_date').value : todayStr();
+
+  let presetClientVal = '', presetLabour = '', presetMaterial = '', presetSupplier = '';
+  if(presetAccount){
+    if(presetAccount.section === 'client') presetClientVal = (presetAccount.accountId||'') + ':' + (presetAccount.subLedger||'project');
+    if(presetAccount.section === 'labour') presetLabour = presetAccount.accountId || '';
+    if(presetAccount.section === 'material') presetMaterial = presetAccount.accountId || '';
+    if(presetAccount.section === 'supplier') presetSupplier = presetAccount.accountId || '';
+  }
+
+  const clientDropdownOptions = flattenedClientList().map(opt =>
+    `<option value="${opt.value}" ${opt.value===presetClientVal?'selected':''}>${escapeHtml(opt.label)}</option>`).join('');
+  const labourOptions = accountsFor('labour').map(a => `<option value="${a.id}" ${a.id===presetLabour?'selected':''}>${escapeHtml(a.name)}</option>`).join('');
+  const materialOptions = accountsFor('material').map(a => `<option value="${a.id}" ${a.id===presetMaterial?'selected':''}>${escapeHtml(a.name)}</option>`).join('');
+  const supplierOptions = accountsFor('supplier').map(a => `<option value="${a.id}" ${a.id===presetSupplier?'selected':''}>${escapeHtml(a.name)}</option>`).join('');
+
+  function block(id, title, accountLabel, accountOptions, type, extraHTML){
+    return `
+    <div class="entry-form" style="margin-bottom:20px;">
+      <div style="font-family:'Zilla Slab', serif; font-weight:700; font-size:16px; margin-bottom:12px;">${title}</div>
+      <div class="row" style="margin-bottom:${extraHTML?'0':'0'};">
+        <div class="field" style="min-width:180px;">
+          <label>${accountLabel}</label>
+          <select id="de_${id}_account">
+            <option value="">— None —</option>
+            ${accountOptions}
+          </select>
+        </div>
+        <div class="field"><label>Type</label>${typeToggleHTML(id, type)}</div>
+        <div class="field"><label>Amount</label><input type="number" id="de_${id}_amount" min="0" step="0.01" placeholder="0.00"></div>
+        <div class="field" style="flex:1; min-width:180px;"><label>Notes</label><input type="text" id="de_${id}_notes" placeholder="Optional note"></div>
+      </div>
+      ${extraHTML || ''}
+    </div>`;
+  }
+
+  const engineerNote = `<p style="font-size:11.5px; color:var(--muted); margin:10px 0 0;">ℹ Also recorded in your Engineer account automatically.</p>`;
+  const materialSupplierLink = `
+    <div class="link-box" style="margin-top:10px;">
+      <div class="link-title">OPTIONAL — ALSO LINK TO A SUPPLIER (for this material purchase)</div>
+      <div class="field"><select id="de_material_link_supplier"><option value="">— None —</option>${supplierOptions}</select></div>
+    </div>`;
+
+  document.getElementById('mainContent').innerHTML = `
+    <h1 class="page-title">Daily Entry <span style="font-size:11px; font-weight:400; color:#6A766F; margin-left:8px;">Worksheet</span></h1>
+    <div class="field" style="margin-bottom:20px;">
+      <label>Date (applies to every section below)</label>
+      <input type="date" id="de_date" value="${dateVal || todayStr()}" style="max-width:200px;">
+    </div>
+
+    ${block('client', 'Client', 'Client account', clientDropdownOptions, pendingClientType)}
+    <p style="font-size:12px; color:var(--muted); margin:-14px 0 20px; max-width:640px;">
+      ℹ Pick a client above and it automatically links <strong>everything you fill in below</strong>
+      (Labour, Material, Supplier) to that client's project — no need to select it again in each section.
+      Leave it blank if today's Labour/Material/Supplier entries aren't tied to any one client.
+    </p>
+
+    ${block('labour', 'Labour', 'Labour type', labourOptions, pendingLabourType, engineerNote)}
+    ${block('material', 'Material', 'Material type', materialOptions, pendingMaterialType, engineerNote + materialSupplierLink)}
+    ${block('supplier', 'Supplier', 'Supplier', supplierOptions, pendingSupplierType, engineerNote)}
+
+    <div class="entry-form" style="margin-bottom:20px;">
+      <div style="font-family:'Zilla Slab', serif; font-weight:700; font-size:16px; margin-bottom:12px;">Engineer (personal / office expense)</div>
+      <div class="row" style="margin-bottom:0;">
+        <div class="field"><label>Type</label>${typeToggleHTML('engineer', pendingEngineerType)}</div>
+        <div class="field"><label>Amount</label><input type="number" id="de_engineer_amount" min="0" step="0.01" placeholder="0.00"></div>
+        <div class="field" style="flex:1; min-width:200px;"><label>Notes</label><input type="text" id="de_engineer_notes" placeholder="Optional note"></div>
+      </div>
+    </div>
+
+    <button id="saveEntriesBtn" onclick="saveDailyEntry()" style="font-size:15px; padding:10px 22px;">Save entries</button>
+    <p style="font-size:12px; color:var(--muted); margin-top:10px;">Leave any section blank to skip it — only sections with an amount entered will be saved.</p>
+  `;
+}
+
+/* ---------------- Account page (Labour / Material / Supplier / Engineer / Client) ---------------- */
+
+function renderAccountPage(section, accountId, subLedger){
+  if(section === 'client' && !subLedger) subLedger = 'project';
+  const allTx = txFor(section, accountId, subLedger);
+  const periodMetrics = ledgerPeriodMetrics(allTx, dateFilter);
+  const visibleTx = periodMetrics.visible;
+  const allTotals = totalsFromTransactions(allTx);
+  const displayTotals = periodMetrics.period;
+  const isFiltered = dateFilter !== 'all';
+  const closingBalance = periodMetrics.closing;
+  const title = section === 'engineer' ? 'Engineer' : (section === 'client' ? clientFlatName(accountId, subLedger) : accountName(section, accountId));
+  const subtitle = section === 'client' ? subLedgerLabel(subLedger) + ' account' : '';
+  const showForClient = (section === 'labour' || section === 'material' || section === 'supplier');
+  const showSource = (section === 'engineer');
+  const balanceDisplay = closingBalanceDisplay(closingBalance);
+
+  const uniqueDates = [...new Set(allTx.map(t => t.date))].sort().reverse();
+  const dateOptions = `<option value="${todayStr()}" ${dateFilter===todayStr()?'selected':''}>Today (${formatDisplayDate(todayStr())})</option>`
+    + uniqueDates.filter(d => d !== todayStr()).map(d => `<option value="${d}" ${dateFilter===d?'selected':''}>${formatDisplayDate(d)}</option>`).join('')
+    + `<option value="all" ${dateFilter==='all'?'selected':''}>All dates</option>`;
+
+  const dates = [...new Set(visibleTx.map(t => t.date))].sort().reverse();
+  const extraHeader = showForClient ? '<th>For client</th>' : (showSource ? '<th>Spent on</th>' : '');
+
+  const renderDateGroup = date => {
+    const tx = visibleTx.filter(t => t.date === date).sort(compareTransactions);
+    const metrics = ledgerDateMetrics(allTx, date);
+    const totals = metrics.daily;
+    let runningPaise = toPaise(metrics.opening);
+    const closing = closingBalanceDisplay(metrics.closing);
+    const key = dateGroupKey('account', section, accountId, subLedger, date);
+    const isOpen = accountDateExpanded[key] !== false;
+    const countLabel = `${tx.length} transaction${tx.length === 1 ? '' : 's'}`;
+    const rows = tx.map(t => {
+      runningPaise = addPaiseSafe(runningPaise, t.type === 'Credit' ? toPaise(t.amount) : -toPaise(t.amount));
+      const linkedTag = t.auto
+        ? `<span class="link-tag" title="Auto-created from a linked entry">↳ linked</span>`
+        : (t.linkGroupId && state.transactions.some(o => o.linkGroupId === t.linkGroupId && o.id !== t.id)
+          ? `<span class="link-tag" title="Linked to another ledger">🔗 linked to others</span>` : '');
+      const forClientCell = showForClient ? `<td>${escapeHtml(linkedClientNameFor(t) || '—')}</td>` : '';
+      const sourceCell = showSource ? `<td>${escapeHtml(primarySiblingLabelFor(t) || 'Direct entry')}</td>` : '';
+      return `<tr>
+        <td class="date">${escapeHtml(t.date)}</td>
+        <td><span class="pill ${t.type.toLowerCase()}">${t.type}</span>${linkedTag}</td>
+        <td class="num" style="color:${t.type==='Credit'?'var(--credit)':'var(--debit)'}">${fmt(t.amount)}</td>
+        ${forClientCell}${sourceCell}
+        <td>${escapeHtml(t.notes || '')}</td>
+        <td class="num">${fmtSigned(fromPaise(runningPaise))}</td>
+        <td><button class="del-btn" title="Delete" onclick="deleteTransaction('${escapeJs(t.id)}')">&times;</button></td>
+      </tr>`;
+    }).join('');
+    return `<details class="account-date-group" ${isOpen ? 'open' : ''} ontoggle="accountDateExpanded['${escapeJs(key)}']=this.open;">
+      <summary>
+        <span class="account-date-caret">▶</span>
+        <span class="account-date-title">${escapeHtml(formatDisplayDate(date))}</span>
+        <span class="account-date-meta">${countLabel}</span>
+        <span class="account-date-totals">
+          <span class="account-date-credit">Credit ${fmt(totals.credit)}</span>
+          <span class="account-date-debit">Debit ${fmt(totals.debit)}</span>
+          <span class="account-date-${totals.balance >= 0 ? 'net-credit' : 'net-debit'}" title="Net movement for this date">Daily net ${fmtSigned(totals.balance)}</span>
+          <span class="account-date-${closing.className ? closing.className === 'pos' ? 'net-credit' : 'net-debit' : 'net-zero'}" title="Closing balance through this date">Closing ${closing.value}</span>
+        </span>
+        <span class="account-date-actions" onclick="event.preventDefault(); event.stopPropagation();">
+          <button class="ghost" type="button" onclick="event.preventDefault(); event.stopPropagation(); exportAccountDateExcel('${escapeJs(section)}','${escapeJs(accountId||'')}','${escapeJs(subLedger||'')}','${escapeJs(date)}')">XLSX</button>
+          <button class="ghost" type="button" onclick="event.preventDefault(); event.stopPropagation(); printAccountDateReport('${escapeJs(section)}','${escapeJs(accountId||'')}','${escapeJs(subLedger||'')}','${escapeJs(date)}')">PDF</button>
+        </span>
+      </summary>
+      <div class="account-date-body">
+        <div class="table-wrap"><table class="ledger">
+          <thead><tr><th class="date">Date</th><th>Type</th><th class="num">Amount</th>${extraHeader}<th>Notes</th><th class="num">Running balance</th><th></th></tr></thead>
+          <tbody>${rows || '<tr><td colspan="7"><div class="account-date-empty">No entries for this date.</div></td></tr>'}</tbody>
+        </table></div>
+      </div>
+    </details>`;
+  };
+
+  const groupsHtml = dates.length
+    ? dates.map(renderDateGroup).join('')
+    : `<div class="account-date-empty">No entries ${isFiltered ? 'for the selected date.' : 'logged yet.'}</div>`;
+
+  const periodNote = isFiltered
+    ? `Showing ${dateFilter === todayStr() ? 'today' : formatDisplayDate(dateFilter)}. Period credit/debit use only the visible entries. Closing balance carries forward all prior ledger activity through the selected date.`
+    : 'Showing the complete ledger history. Running balances are cumulative from the first recorded transaction.';
+
+  document.getElementById('mainContent').innerHTML = `
+    <div class="page-header"><h1>${escapeHtml(title)}</h1></div>
+    ${subtitle ? `<div style="font-size:12px; color:var(--muted); margin-top:-14px; margin-bottom:16px;">${subtitle}</div>` : ''}
+    <div class="page-stats">
+      <div class="page-stat credit"><div class="label">${isFiltered ? 'PERIOD CREDIT' : 'TOTAL CREDIT'}</div><div class="value">${fmt(displayTotals.credit)}</div></div>
+      <div class="page-stat debit"><div class="label">${isFiltered ? 'PERIOD DEBIT' : 'TOTAL DEBIT'}</div><div class="value">${fmt(displayTotals.debit)}</div></div>
+      <div class="page-stat balance"><div class="label">CLOSING BALANCE</div><div class="value ${balanceDisplay.className}">${balanceDisplay.value}</div></div>
+    </div>
+    <div class="period-note">${periodNote}</div>
+    <div class="no-print" style="display:flex; gap:18px; flex-wrap:wrap; margin-bottom:14px;">
+      <div class="excel-inline-panel">
+        <div style="font-size:10.5px; color:#5C6962; font-weight:600; letter-spacing:.25px; margin-right:3px;">SHOW ENTRIES FOR</div>
+        <select onchange="setDateFilter(this.value)">${dateOptions}</select>
+      </div>
+    </div>
+    <div class="summary-actions no-print">
+      <button onclick="jumpToEntry('${escapeJs(section)}','${escapeJs(accountId||'')}','${escapeJs(subLedger||'')}')">+ Add entry here</button>
+      <button class="ghost" onclick="exportAccountExcel('${escapeJs(section)}','${escapeJs(accountId||'')}','${escapeJs(subLedger||'')}')">Export Excel (.xlsx)</button>
+      <button class="ghost" onclick="printAccountReport('${escapeJs(section)}','${escapeJs(accountId||'')}','${escapeJs(subLedger||'')}')">Export PDF</button>
+      <button class="ghost" onclick="setAccountDatesExpanded('${escapeJs(section)}','${escapeJs(accountId||'')}','${escapeJs(subLedger||'')}',true)">Expand all</button>
+      <button class="ghost" onclick="setAccountDatesExpanded('${escapeJs(section)}','${escapeJs(accountId||'')}','${escapeJs(subLedger||'')}',false)">Collapse all</button>
+      ${section !== 'engineer' ? `<button class="ghost" onclick="deleteAccount('${escapeJs(section)}','${escapeJs(accountId)}')" style="color:var(--debit); border-color:var(--debit);">Delete this ${SECTION_LABELS[section].toLowerCase()}</button>` : ''}
+    </div>
+    <div class="account-date-groups">${groupsHtml}</div>
+  `;
+}
+
+function categoryBreakdownForFiltered(section, accountId, subLedger, filter){
+  const tx = filteredTransactions(txFor(section, accountId, subLedger), filter).filter(t => t.type === 'Debit');
+  const mapPaise = {};
+  tx.forEach(t => {
+    const label = t.auto ? (primarySiblingLabelFor(t) || 'Other') : 'Direct entry (not linked)';
+    mapPaise[label] = addPaiseSafe(mapPaise[label] || 0, toPaise(t.amount));
+  });
+  const map = {};
+  Object.keys(mapPaise).forEach(label => { map[label] = fromPaise(mapPaise[label]); });
+  return map;
+}
+
+function jumpToEntry(section, accountId, subLedger){
+  presetAccount = { section, accountId: accountId || null, subLedger: subLedger || null };
+  activeView = 'entry';
+  render();
+}
+
+/* ---------------- Summary ---------------- */
+
+function renderSummary(){
+  const overall = overallTotals();
+
+  function sectionTable(section){
+    const accounts = accountsFor(section);
+    const total = sectionGrandTotal(section);
+    if(accounts.length === 0) return '<div class="empty-state">No accounts yet.</div>';
+    let rows = '';
+    accounts.forEach(a => {
+      const t = totalsFor(section, a.id, null);
+      rows += `<tr>
+        <td><a href="javascript:void(0)" onclick="goTo('${section}:${a.id}:')" style="color:var(--ink); text-decoration:none; border-bottom:1px dotted var(--line-strong);">${escapeHtml(a.name)}</a></td>
+        <td class="num" style="color:var(--credit)">${fmt(t.credit)}</td>
+        <td class="num" style="color:var(--debit)">${fmt(t.debit)}</td>
+        <td class="num">${fmt(t.balance)}</td>
+      </tr>`;
+    });
+    return `
+      <div style="display:flex; gap:24px; flex-wrap:wrap; align-items:flex-start;">
+        <div style="flex:1; min-width:280px;">
+          <table class="ledger"><thead><tr><th>${SECTION_LABELS[section]}</th><th class="num">Credit</th><th class="num">Debit</th><th class="num">Balance</th></tr></thead>
+          <tbody>${rows}<tr class="grand-total"><td>Section total</td><td class="num">${fmt(total.credit)}</td><td class="num">${fmt(total.debit)}</td><td class="num">${fmt(total.balance)}</td></tr></tbody></table>
+        </div>
+        <div style="background:var(--paper-raised); border:1px solid var(--line); border-radius:var(--radius); padding:14px 16px;">
+          ${creditDebitChart(total.credit, total.debit, 110)}
+        </div>
+      </div>`;
+  }
+
+  let clientRows = '';
+  accountsFor('client').forEach(c => {
+    const cs = totalsFor('client', c.id, 'client');
+    const es = totalsFor('client', c.id, 'project');
+    const net = fromPaise(addPaiseSafe(toPaise(cs.balance), toPaise(es.balance)));
+    clientRows += `<tr>
+      <td><a href="javascript:void(0)" onclick="goTo('client:${c.id}:client')" style="color:var(--ink); text-decoration:none; border-bottom:1px dotted var(--line-strong);">${escapeHtml(c.name)}</a></td>
+      <td class="num">${fmt(cs.balance)}</td>
+      <td class="num">${fmt(es.balance)}</td>
+      <td class="num" style="color:${net>=0?'var(--credit)':'var(--debit)'}; font-weight:600;">${fmt(net)}</td>
+    </tr>`;
+  });
+  const clientTotal = sectionGrandTotal('client');
+  const clientTable = accountsFor('client').length === 0 ? '<div class="empty-state">No clients yet.</div>' : `
+    <div style="display:flex; gap:24px; flex-wrap:wrap; align-items:flex-start;">
+      <div style="flex:1; min-width:320px;">
+        <table class="ledger"><thead><tr><th>Client</th><th class="num">Client Selavu</th><th class="num">Engineer Selavu</th><th class="num">Net position</th></tr></thead><tbody>${clientRows}</tbody></table>
+        <p style="font-size:12px; color:var(--muted); margin-top:8px;">Net position = payments received minus project cost so far. Positive means you're ahead on that project; negative means you've spent more than you've been paid so far.</p>
+      </div>
+      <div style="background:var(--paper-raised); border:1px solid var(--line); border-radius:var(--radius); padding:14px 16px;">
+        ${creditDebitChart(clientTotal.credit, clientTotal.debit, 110)}
+      </div>
+    </div>
+  `;
+
+  const engTotals = totalsFor('engineer', null, null);
+
+  document.getElementById('mainContent').innerHTML = `
+    <h1 class="page-title">Summary — Everything at a glance</h1>
+    <div class="summary-actions">
+      <button class="ghost" onclick="exportExcel()">Export Excel (.xlsx)</button>
+      <button class="ghost" onclick="printSummaryReport()">Export PDF</button>
+    </div>
+
+    <div style="background:var(--ink); color:#EDEBE3; border-radius:var(--radius); padding:18px 20px; margin-bottom:26px; display:flex; align-items:center; gap:20px; flex-wrap:wrap;">
+      <div style="font-family:'Zilla Slab', serif; font-size:15px; font-weight:700; letter-spacing:0.3px;">WHOLE BUSINESS —<br>CREDIT VS DEBIT</div>
+      ${creditDebitChart(overall.credit, overall.debit, 110, true)}
+    </div>
+
+    <h2 class="section-title">Clients</h2>
+    ${clientTable}
+
+    <h2 class="section-title">Labour</h2>
+    ${sectionTable('labour')}
+
+    <h2 class="section-title">Material</h2>
+    ${sectionTable('material')}
+
+    <h2 class="section-title">Supplier</h2>
+    ${sectionTable('supplier')}
+
+    <h2 class="section-title">Engineer</h2>
+    <div style="display:flex; gap:24px; flex-wrap:wrap; align-items:flex-start;">
+      <div style="flex:1; min-width:280px;">
+        <table class="ledger"><thead><tr><th>Engineer</th><th class="num">Credit</th><th class="num">Debit</th><th class="num">Balance</th></tr></thead>
+        <tbody><tr><td>Engineer's own account</td><td class="num" style="color:var(--credit)">${fmt(engTotals.credit)}</td><td class="num" style="color:var(--debit)">${fmt(engTotals.debit)}</td><td class="num">${fmt(engTotals.balance)}</td></tr></tbody></table>
+      </div>
+      <div style="background:var(--paper-raised); border:1px solid var(--line); border-radius:var(--radius); padding:14px 16px;">
+        ${creditDebitChart(engTotals.credit, engTotals.debit, 110)}
+      </div>
+    </div>
+
+    <h2 class="section-title">Business totals — real transactions</h2>
+    <p style="font-size:12px; color:var(--muted); margin-top:-4px; max-width:760px;">This total counts each real transaction once. Individual ledger balances below include linked mirror entries, so those ledger totals are not meant to be added together to reproduce this figure.</p>
+    <table class="ledger"><tbody><tr class="grand-total">
+      <td>Overall</td>
+      <td class="num" style="color:var(--credit)">${fmt(overall.credit)}</td>
+      <td class="num" style="color:var(--debit)">${fmt(overall.debit)}</td>
+      <td class="num">${fmt(overall.balance)}</td>
+    </tr></tbody></table>
+  `;
+}
+
+function formatDisplayDate(date){
+  const parts = String(date || '').split('-').map(Number);
+  if(parts.length !== 3 || !parts.every(Number.isFinite)) return String(date || '');
+  const dt = new Date(parts[0], parts[1]-1, parts[2]);
+  return dt.toLocaleDateString('en-IN', {day:'2-digit', month:'short', year:'numeric'});
+}
+
+/* ---------------- All Entries (master log) ---------------- */
+
+function setAllEntriesExpanded(open){
+  const allPrimary = sortTransactions(state.transactions.filter(t => !t.auto));
+  const dates = [...new Set(filteredTransactions(allPrimary, dateFilter).map(t => t.date))];
+  dates.forEach(date => { allEntriesDateExpanded[date] = open; });
+  renderAllEntries();
+}
+
+function datePrimaryTransactions(date){
+  return sortTransactions(state.transactions.filter(t => !t.auto && t.date === date));
+}
+
+function exportDateExcel(date){
+  const wb = XLSX.utils.book_new();
+  const tx = datePrimaryTransactions(date);
+  const totals = totalsFromTransactions(tx);
+  const closing = totalsThroughDate(sortTransactions(state.transactions.filter(t => !t.auto)), date);
+  const opening = totalsBeforeDate(sortTransactions(state.transactions.filter(t => !t.auto)), date);
+  const rows = [
+    ['Date', date],
+    ['Credit (date)', totals.credit],
+    ['Debit (date)', totals.debit],
+    ['Daily net movement', totals.balance],
+    ['Opening business balance', opening.balance],
+    ['Closing business balance', closing.balance],
+    [],
+    ['Date','Section','Account','Type','Amount','Notes','Also Recorded In']
+  ];
+  tx.forEach(t => rows.push([
+    t.date,
+    SECTION_LABELS[t.section],
+    accountLabel(t.section,t.accountId,t.subLedger),
+    t.type,
+    t.amount,
+    t.notes,
+    siblingLabelsFor(t).join('; ')
+  ]));
+  addRowsToWorksheet(wb, rows, 'Entries - ' + date);
+  XLSX.writeFile(wb, 'Site_Ledger_' + date + '.xlsx');
+}
+
+function printDateReport(date){
+  const tx = datePrimaryTransactions(date);
+  const totals = totalsFromTransactions(tx);
+  const closing = totalsThroughDate(sortTransactions(state.transactions.filter(t => !t.auto)), date);
+  let rows = '';
+  tx.slice().reverse().forEach(t => {
+    rows += `<tr><td class="date">${escapeHtml(t.date)}</td><td>${escapeHtml(SECTION_LABELS[t.section])}</td><td>${escapeHtml(accountLabel(t.section,t.accountId,t.subLedger))}</td><td>${t.type}</td><td class="num">${fmt(t.amount)}</td><td>${escapeHtml(t.notes||'')}</td><td style="font-size:11px;">${escapeHtml(siblingLabelsFor(t).join(', ') || '—')}</td></tr>`;
+  });
+  const body = buildLetterhead('All Entries — ' + date) + `
+    <div style="display:flex; gap:24px; margin-bottom:16px; flex-wrap:wrap;">
+      <div><div style="font-size:10px; color:#777;">CREDIT</div><div style="font-family:'IBM Plex Mono',monospace; font-size:17px; font-weight:600;">${fmt(totals.credit)}</div></div>
+      <div><div style="font-size:10px; color:#777;">DEBIT</div><div style="font-family:'IBM Plex Mono',monospace; font-size:17px; font-weight:600;">${fmt(totals.debit)}</div></div>
+      <div><div style="font-size:10px; color:#777;">DAILY NET</div><div style="font-family:'IBM Plex Mono',monospace; font-size:17px; font-weight:600;">${fmtSigned(totals.balance)}</div></div>
+      <div><div style="font-size:10px; color:#777;">CLOSING BALANCE</div><div style="font-family:'IBM Plex Mono',monospace; font-size:17px; font-weight:600;">${fmtSigned(closing.balance)}</div></div>
+    </div>
+    <table class="ledger"><thead><tr><th class="date">Date</th><th>Section</th><th>Account</th><th>Type</th><th class="num">Amount</th><th>Notes</th><th>Also recorded in</th></tr></thead>
+    <tbody>${rows || '<tr><td colspan="7">No entries for this date.</td></tr>'}</tbody></table>`;
+  document.getElementById('printArea').innerHTML = body;
+  window.print();
+}
+
+function exportAccountDateExcel(section, accountId, subLedger, date){
+  const wb = XLSX.utils.book_new();
+  const allTx = txFor(section, accountId, subLedger);
+  const tx = allTx.filter(t => t.date === date);
+  const totals = totalsFromTransactions(tx);
+  const opening = openingBalanceBeforeDate(allTx, date);
+  const closing = totalsThroughDate(allTx, date);
+  const title = section === 'engineer' ? 'Engineer' : (section === 'client' ? clientFlatName(accountId, subLedger) : accountName(section, accountId));
+  const rows = [
+    ['Account', title],
+    ['Date', date],
+    ['Credit (date)', totals.credit],
+    ['Debit (date)', totals.debit],
+    ['Daily net movement', totals.balance],
+    ['Opening balance', opening],
+    ['Closing balance', closing.balance],
+    [],
+    ['Date','Type','Amount','Notes','Running Balance']
+  ];
+  let balPaise = toPaise(opening);
+  sortTransactions(tx).forEach(t => {
+    balPaise = addPaiseSafe(balPaise, t.type === 'Credit' ? toPaise(t.amount) : -toPaise(t.amount));
+    rows.push([t.date, t.type, t.amount, t.notes, fromPaise(balPaise)]);
+  });
+  addRowsToWorksheet(wb, rows, title + ' - ' + date);
+  XLSX.writeFile(wb, safeSheetName(title) + '_' + date + '.xlsx');
+}
+
+function printAccountDateReport(section, accountId, subLedger, date){
+  const allTx = txFor(section, accountId, subLedger);
+  const tx = allTx.filter(t => t.date === date);
+  const totals = totalsFromTransactions(tx);
+  const opening = openingBalanceBeforeDate(allTx, date);
+  const closing = totalsThroughDate(allTx, date);
+  const title = (section === 'engineer' ? 'Engineer' : accountName(section, accountId)) + (section==='client' ? ' — ' + subLedgerLabel(subLedger) : '');
+  let balPaise = toPaise(opening), rows = '';
+  sortTransactions(tx).forEach(t => {
+    balPaise = addPaiseSafe(balPaise, t.type === 'Credit' ? toPaise(t.amount) : -toPaise(t.amount));
+    rows += `<tr><td class="date">${escapeHtml(t.date)}</td><td>${escapeHtml(t.type)}</td><td class="num">${fmt(t.amount)}</td><td>${escapeHtml(t.notes||'')}</td><td class="num">${fmtSigned(fromPaise(balPaise))}</td></tr>`;
+  });
+  const body = buildLetterhead('Statement — ' + title + ' — ' + formatDisplayDate(date)) + `
+    <div style="display:flex; gap:24px; margin-bottom:14px; flex-wrap:wrap;">
+      <div><div style="font-size:10px; color:#777;">CREDIT</div><div style="font-family:'IBM Plex Mono',monospace; font-size:17px; font-weight:600;">${fmt(totals.credit)}</div></div>
+      <div><div style="font-size:10px; color:#777;">DEBIT</div><div style="font-family:'IBM Plex Mono',monospace; font-size:17px; font-weight:600;">${fmt(totals.debit)}</div></div>
+      <div><div style="font-size:10px; color:#777;">DAILY NET</div><div style="font-family:'IBM Plex Mono',monospace; font-size:17px; font-weight:600;">${fmtSigned(totals.balance)}</div></div>
+      <div><div style="font-size:10px; color:#777;">CLOSING BALANCE</div><div style="font-family:'IBM Plex Mono',monospace; font-size:17px; font-weight:600;">${fmtSigned(closing.balance)}</div></div>
+    </div>
+    <table class="ledger"><thead><tr><th class="date">Date</th><th>Type</th><th class="num">Amount</th><th>Notes</th><th class="num">Running balance</th></tr></thead>
+    <tbody>${rows || '<tr><td colspan="5">No entries for this date.</td></tr>'}</tbody></table>`;
+  document.getElementById('printArea').innerHTML = body;
+  window.print();
+}
+
+function renderAllEntries(){
+  const allPrimary = sortTransactions(state.transactions.filter(t => !t.auto));
+  const uniqueDates = [...new Set(allPrimary.map(t => t.date))].sort().reverse();
+  const dateOptions = `<option value="${todayStr()}" ${dateFilter===todayStr()?'selected':''}>Today (${todayStr()})</option>`
+    + uniqueDates.filter(d => d !== todayStr()).map(d => `<option value="${d}" ${dateFilter===d?'selected':''}>${d}</option>`).join('')
+    + `<option value="all" ${dateFilter==='all'?'selected':''}>All dates</option>`;
+
+  const shown = filteredTransactions(allPrimary, dateFilter);
+  const dates = [...new Set(shown.map(t => t.date))].sort().reverse();
+
+  const renderDateGroup = date => {
+    const tx = shown.filter(t => t.date === date).sort((a,b) => compareTransactions(b,a));
+    const totals = totalsFromTransactions(tx);
+    const closingTotals = totalsThroughDate(allPrimary, date);
+    const net = closingBalanceDisplay(closingTotals.balance);
+    const isOpen = allEntriesDateExpanded[date] !== false;
+    const countLabel = `${tx.length} transaction${tx.length === 1 ? '' : 's'}`;
+    const netClass = net.className;
+    const rows = tx.map(t => {
+      const links = siblingLabelsFor(t);
+      return `<tr>
+        <td class="date">${escapeHtml(t.date)}</td>
+        <td>${escapeHtml(SECTION_LABELS[t.section])}</td>
+        <td>${escapeHtml(accountLabel(t.section, t.accountId, t.subLedger))}</td>
+        <td><span class="pill ${t.type.toLowerCase()}">${t.type}</span></td>
+        <td class="num" style="color:${t.type==='Credit'?'var(--credit)':'var(--debit)'}">${fmt(t.amount)}</td>
+        <td>${escapeHtml(t.notes || '')}</td>
+        <td style="font-size:11px;color:var(--muted);">${links.length ? escapeHtml(links.join(', ')) : '—'}</td>
+        <td><button class="del-btn" title="Delete" onclick="deleteTransaction('${escapeJs(t.id)}')">&times;</button></td>
+      </tr>`;
+    }).join('');
+
+    return `<details class="all-entry-date" ${isOpen ? 'open' : ''} ontoggle="allEntriesDateExpanded['${escapeJs(date)}']=this.open;">
+      <summary>
+        <span class="all-entry-date-caret">▶</span>
+        <span class="all-entry-date-title">${escapeHtml(formatDisplayDate(date))}</span>
+        <span class="all-entry-date-meta">${countLabel}</span>
+        <span class="all-entry-date-totals">
+          <span class="all-entry-date-credit">Credit ${fmt(totals.credit)}</span>
+          <span class="all-entry-date-debit">Debit ${fmt(totals.debit)}</span>
+          <span class="all-entry-date-net ${totals.balance >= 0 ? 'pos' : 'neg'}" title="Net movement for this date">Daily net ${fmtSigned(totals.balance)}</span>
+          <span class="all-entry-date-net ${netClass}" title="Closing balance through this date">Closing ${net.value}</span>
+        </span>
+        <span class="all-entry-date-actions" onclick="event.preventDefault(); event.stopPropagation();">
+          <button class="ghost" type="button" onclick="event.preventDefault(); event.stopPropagation(); exportDateExcel('${escapeJs(date)}')">XLSX</button>
+          <button class="ghost" type="button" onclick="event.preventDefault(); event.stopPropagation(); printDateReport('${escapeJs(date)}')">PDF</button>
+        </span>
+      </summary>
+      <div class="all-entry-date-body">
+        <div class="table-wrap"><table class="ledger">
+          <thead><tr><th class="date">Date</th><th>Section</th><th>Account</th><th>Type</th><th class="num">Amount</th><th>Notes</th><th>Also recorded in</th><th></th></tr></thead>
+          <tbody>${rows || '<tr><td colspan="8"><div class="all-entry-date-empty">No entries for this date.</div></td></tr>'}</tbody>
+        </table></div>
+      </div>
+    </details>`;
+  };
+
+  const groupsHtml = dates.length
+    ? dates.map(renderDateGroup).join('')
+    : `<div class="all-entry-date-empty">No entries ${dateFilter === 'all' ? 'logged yet.' : 'for the selected date.'}</div>`;
+
+  document.getElementById('mainContent').innerHTML = `
+    <h1 class="page-title">All Entries — grouped by date</h1>
+    <div class="summary-actions">
+      <button class="ghost" onclick="exportAllEntriesExcel()">Export Excel (.xlsx)</button>
+      <button class="ghost" onclick="printReport('all')">Export PDF</button>
+      <button class="ghost" onclick="setAllEntriesExpanded(true)">Expand all</button>
+      <button class="ghost" onclick="setAllEntriesExpanded(false)">Collapse all</button>
+    </div>
+    <div class="all-entries-toolbar no-print">
+      <label style="font-size:10.5px; color:#5C6962; font-weight:600; letter-spacing:.25px;">SHOW ENTRIES FOR</label>
+      <select onchange="setDateFilter(this.value)">${dateOptions}</select>
+      <span class="filter-note">Choose a date to show one date group, or choose “All dates” to display every date group.</span>
+    </div>
+    <div class="all-entry-dates">
+      ${groupsHtml}
+    </div>
+  `;
+}
+
+/* ---------------- Profile ---------------- */
+
+function renderProfile(){
+  const p = state.profile;
+  document.getElementById('mainContent').innerHTML = `
+    <h1 class="page-title">My Profile</h1>
+    <p style="color:var(--muted); max-width:460px; margin-top:-8px;">
+      This appears as the letterhead on printed statements and reports.
+    </p>
+    <div class="profile-form">
+      <div class="field"><label>Your name</label><input type="text" id="p_name" value="${escapeHtml(p.name)}"></div>
+      <div class="field"><label>Business / firm name</label><input type="text" id="p_business" value="${escapeHtml(p.business)}"></div>
+      <div class="field"><label>Phone</label><input type="text" id="p_phone" value="${escapeHtml(p.phone)}"></div>
+      <div class="field"><label>Address</label><input type="text" id="p_address" value="${escapeHtml(p.address)}"></div>
+      <button onclick="saveProfile()">Save profile</button>
+    </div>
+
+    <h1 class="page-title" style="margin-top:34px;">Backup &amp; Restore</h1>
+    <p style="color:var(--muted); max-width:480px; margin-top:-8px;">
+      Your data syncs automatically to your Google account — no manual backup
+      needed. Reports and exports are provided as XLSX and PDF; the JSON backup
+      is only for full-data backup and restore.
+    </p>
+    <div style="display:flex; gap:10px; flex-wrap:wrap;">
+      <button onclick="downloadBackup()">⬇ Download backup (.json)</button>
+      <button class="ghost" onclick="document.getElementById('restoreFile').click()">⬆ Restore from backup</button>
+      <input type="file" id="restoreFile" accept="application/json" style="display:none" onchange="restoreBackup(event)">
+    </div>
+  `;
+}
+
+async function saveProfile(){
+  const previous = cloneState(state);
+  state.profile = {
+    name: document.getElementById('p_name').value.trim(),
+    business: document.getElementById('p_business').value.trim(),
+    phone: document.getElementById('p_phone').value.trim(),
+    address: document.getElementById('p_address').value.trim()
+  };
+  const ok = await saveState();
+  if(!ok){
+    state = previous;
+    alert('Profile could not be synchronized. No profile change was kept.');
+  }else{
+    alert('Profile saved.');
+  }
+  render();
+}
+
+function downloadBackup(){
+  downloadFile(JSON.stringify(state, null, 2), `site_ledger_backup_${todayStr()}.json`, 'application/json');
+}
+function normalizeBackup(parsed){
+  if(!parsed || typeof parsed !== 'object' || !parsed.accounts || !Array.isArray(parsed.transactions)){
+    throw new Error('Backup must contain accounts and transactions.');
+  }
+  return normalizeStateShape(parsed);
+}
+
+function restoreBackup(event){
+  const file = event.target.files[0];
+  if(!file) return;
+  const reader = new FileReader();
+  reader.onload = async () => {
+    try{
+      const parsed = JSON.parse(reader.result);
+      const restored = normalizeBackup(parsed);
+      if(!currentUser || !db || navigator.onLine === false){
+        alert('Connect to Firebase before restoring a backup. For financial safety, backup restore is not allowed while offline.');
+        return;
+      }
+      if(pendingSavesByUid[currentUser.uid] > 0 || readOfflinePending(currentUser.uid)){
+        alert('Please wait for pending ledger changes to finish syncing before restoring a backup.');
+        return;
+      }
+      if(!confirm('This will replace all current data with the backup. Continue?')) return;
+      const previous = state;
+      state = restored;
+      const ok = await saveState({replace:true});
+      if(!ok){
+        state = previous;
+        render();
+        alert('The backup was valid, but it could not be synchronized to Firebase. Your current data was kept.');
+        return;
+      }
+      render();
+      alert('Backup restored successfully.');
+    }catch(e){
+      console.error('Backup restore failed:', e);
+      alert("That file doesn't look like a valid Site Ledger backup. No data was changed.");
+    }
+  };
+  reader.readAsText(file);
+  event.target.value = '';
+}
+
+/* ---------------- Print ---------------- */
+
+function buildLetterhead(title){
+  const p = state.profile;
+  const dateStr = new Date().toLocaleDateString('en-IN', { year:'numeric', month:'long', day:'numeric' });
+  return `
+    <div class="print-letterhead">
+      <span class="meta-date">Printed: ${dateStr}</span>
+      <div class="biz">${escapeHtml(p.business || p.name || 'Site Ledger')}</div>
+      <div class="meta">
+        ${p.name ? escapeHtml(p.name) + ' &nbsp;·&nbsp; ' : ''}${p.phone ? escapeHtml(p.phone) + ' &nbsp;·&nbsp; ' : ''}${escapeHtml(p.address || '')}
+      </div>
+      <div class="meta" style="margin-top:8px; font-weight:600; color:#16243A;">${escapeHtml(title)}</div>
+    </div>
+  `;
+}
+
+// PDF export uses the browser print dialog; choose "Save as PDF" in the destination.
+function printSummaryReport(){
+  const overall = overallTotals();
+  const engTotals = totalsFor('engineer', null, null);
+  let clientRows = '';
+  accountsFor('client').forEach(c => {
+    const cs = totalsFor('client', c.id, 'client');
+    const es = totalsFor('client', c.id, 'project');
+    clientRows += `<tr><td>${escapeHtml(c.name)}</td><td class="num">${fmt(cs.balance)}</td><td class="num">${fmt(es.balance)}</td><td class="num">${fmt(fromPaise(addPaiseSafe(toPaise(cs.balance), toPaise(es.balance))))}</td></tr>`;
+  });
+  function secRows(section){
+    return accountsFor(section).map(a => {
+      const t = totalsFor(section, a.id, null);
+      return `<tr><td>${escapeHtml(a.name)}</td><td class="num">${fmt(t.credit)}</td><td class="num">${fmt(t.debit)}</td><td class="num">${fmt(t.balance)}</td></tr>`;
+    }).join('');
+  }
+  const body = buildLetterhead('Business Summary Report') + `
+    <div style="margin-bottom:18px;">${creditDebitChart(overall.credit, overall.debit, 100)}</div>
+    <h2 class="section-title" style="margin-top:0;">Clients</h2>
+    <table class="ledger"><thead><tr><th>Client</th><th class="num">Client Selavu</th><th class="num">Engineer Selavu</th><th class="num">Net</th></tr></thead><tbody>${clientRows}</tbody></table>
+    <h2 class="section-title">Labour</h2>
+    <table class="ledger"><thead><tr><th>Labour</th><th class="num">Credit</th><th class="num">Debit</th><th class="num">Balance</th></tr></thead><tbody>${secRows('labour')}</tbody></table>
+    <h2 class="section-title">Material</h2>
+    <table class="ledger"><thead><tr><th>Material</th><th class="num">Credit</th><th class="num">Debit</th><th class="num">Balance</th></tr></thead><tbody>${secRows('material')}</tbody></table>
+    <h2 class="section-title">Supplier</h2>
+    <table class="ledger"><thead><tr><th>Supplier</th><th class="num">Credit</th><th class="num">Debit</th><th class="num">Balance</th></tr></thead><tbody>${secRows('supplier')}</tbody></table>
+    <h2 class="section-title">Engineer</h2>
+    <table class="ledger"><thead><tr><th>Engineer</th><th class="num">Credit</th><th class="num">Debit</th><th class="num">Balance</th></tr></thead><tbody><tr><td>Engineer's own account</td><td class="num">${fmt(engTotals.credit)}</td><td class="num">${fmt(engTotals.debit)}</td><td class="num">${fmt(engTotals.balance)}</td></tr></tbody></table>
+    <h2 class="section-title">Grand total</h2>
+    <table class="ledger"><tbody><tr class="grand-total"><td>Overall</td><td class="num">${fmt(overall.credit)}</td><td class="num">${fmt(overall.debit)}</td><td class="num">${fmt(overall.balance)}</td></tr></tbody></table>
+  `;
+  document.getElementById('printArea').innerHTML = body;
+  window.print();
+}
+
+function printReport(type){
+  if(type === 'all'){
+    const allPrimary = state.transactions.filter(t => !t.auto).slice().sort((a,b)=> {
+      if(a.date !== b.date) return a.date > b.date ? 1 : -1;
+      if(Number.isFinite(a.createdAt) && Number.isFinite(b.createdAt) && a.createdAt !== b.createdAt) return a.createdAt - b.createdAt;
+      return 0;
+    });
+    const shown = filteredTransactions(allPrimary, dateFilter).slice().reverse();
+    let rows = '';
+    shown.forEach(t => {
+      const links = siblingLabelsFor(t).join(', ') || '—';
+      rows += `<tr><td class="date">${t.date}</td><td>${escapeHtml(SECTION_LABELS[t.section])}</td><td>${escapeHtml(accountLabel(t.section,t.accountId,t.subLedger))}</td><td>${t.type}</td><td class="num">${fmt(t.amount)}</td><td style="font-size:11px;">${escapeHtml(links)}</td></tr>`;
+    });
+    const title = dateFilter === 'all' ? 'All Entries — Full Ledger' : 'All Entries — ' + formatDisplayDate(dateFilter);
+    const shownTotals = totalsFromTransactions(shown);
+    const businessAll = sortTransactions(state.transactions.filter(t => !t.auto));
+    const closing = dateFilter === 'all' ? shownTotals.balance : totalsThroughDate(businessAll, dateFilter).balance;
+    const body = buildLetterhead(title) + `
+      <div style="display:flex; gap:24px; margin-bottom:16px; flex-wrap:wrap;">
+        <div><div style="font-size:10px; color:#777;">CREDIT</div><div style="font-family:'IBM Plex Mono',monospace; font-size:17px; font-weight:600;">${fmt(shownTotals.credit)}</div></div>
+        <div><div style="font-size:10px; color:#777;">DEBIT</div><div style="font-family:'IBM Plex Mono',monospace; font-size:17px; font-weight:600;">${fmt(shownTotals.debit)}</div></div>
+        <div><div style="font-size:10px; color:#777;">NET MOVEMENT</div><div style="font-family:'IBM Plex Mono',monospace; font-size:17px; font-weight:600;">${fmtSigned(shownTotals.balance)}</div></div>
+        <div><div style="font-size:10px; color:#777;">CLOSING BALANCE</div><div style="font-family:'IBM Plex Mono',monospace; font-size:17px; font-weight:600;">${fmtSigned(closing)}</div></div>
+      </div>
+      <table class="ledger"><thead><tr><th class="date">Date</th><th>Section</th><th>Account</th><th>Type</th><th class="num">Amount</th><th>Also recorded in</th></tr></thead>
+      <tbody>${rows || '<tr><td colspan="6">No entries for this period.</td></tr>'}</tbody></table>`;
+    document.getElementById('printArea').innerHTML = body;
+    window.print();
+  }
+}
+
+function printAccountReport(section, accountId, subLedger){
+  const allTx = txFor(section, accountId, subLedger);
+  const metrics = ledgerPeriodMetrics(allTx, dateFilter);
+  const tx = metrics.visible;
+  const totals = metrics.period;
+  const closing = metrics.closing;
+  const title = (section === 'engineer' ? 'Engineer' : accountName(section, accountId)) + (section==='client' ? ' — ' + subLedgerLabel(subLedger) : '');
+  const reportTitle = dateFilter === 'all' ? 'Statement — ' + title : 'Statement — ' + title + ' — ' + formatDisplayDate(dateFilter);
+  const showBreakdown = (section === 'engineer' || (section === 'client' && subLedger === 'project'));
+  const breakdown = showBreakdown ? (dateFilter === 'all' ? categoryBreakdownFor(section, accountId, subLedger) : categoryBreakdownForFiltered(section, accountId, subLedger, dateFilter)) : null;
+  let runningPaise = dateFilter === 'all' ? 0 : toPaise(openingBalanceBeforeDate(allTx, dateFilter));
+  let rows = '';
+  tx.forEach(t => {
+    runningPaise = addPaiseSafe(runningPaise, t.type === 'Credit' ? toPaise(t.amount) : -toPaise(t.amount));
+    rows += `<tr><td class="date">${escapeHtml(t.date)}</td><td>${escapeHtml(t.type)}</td><td class="num">${fmt(t.amount)}</td><td>${escapeHtml(t.notes||'')}</td><td class="num">${fmtSigned(fromPaise(runningPaise))}</td></tr>`;
+  });
+  const body = buildLetterhead(reportTitle) + `
+    <div style="display:flex; gap:24px; margin-bottom:14px; flex-wrap:wrap;">
+      <div><div style="font-size:10px; color:#777;">${dateFilter === 'all' ? 'TOTAL CREDIT' : 'PERIOD CREDIT'}</div><div style="font-family:'IBM Plex Mono',monospace; font-size:17px; font-weight:600;">${fmt(totals.credit)}</div></div>
+      <div><div style="font-size:10px; color:#777;">${dateFilter === 'all' ? 'TOTAL DEBIT' : 'PERIOD DEBIT'}</div><div style="font-family:'IBM Plex Mono',monospace; font-size:17px; font-weight:600;">${fmt(totals.debit)}</div></div>
+      <div><div style="font-size:10px; color:#777;">CLOSING BALANCE</div><div style="font-family:'IBM Plex Mono',monospace; font-size:17px; font-weight:600;">${fmtSigned(closing)}</div></div>
+    </div>
+    <div style="display:flex; gap:24px; margin-bottom:18px; flex-wrap:wrap;">
+      <div>${creditDebitChart(totals.credit, totals.debit, 100)}</div>
+      ${showBreakdown ? `<div>${multiSliceChart(breakdown, 100)}</div>` : ''}
+    </div>
+    <table class="ledger"><thead><tr><th class="date">Date</th><th>Type</th><th class="num">Amount</th><th>Notes</th><th class="num">Running balance</th></tr></thead>
+    <tbody>${rows || '<tr><td colspan="5">No entries for this period.</td></tr>'}</tbody></table>`;
+  document.getElementById('printArea').innerHTML = body;
+  window.print();
+}
+
+/* ---------------- Export ---------------- */
+
+function safeSheetName(label){
+  const raw = String(label || 'Sheet').replace(/[\\\/\?\*\[\]:]/g,'-').trim();
+  return (raw.slice(0,31) || 'Sheet');
+}
+
+function sortTransactions(tx){
+  return tx.slice().sort(compareTransactions);
+}
+
+function addRowsToWorksheet(wb, rows, name){
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rows), safeSheetName(name));
+}
+
+function exportAllEntriesExcel(){
+  const wb = XLSX.utils.book_new();
+  const allPrimary = sortTransactions(state.transactions.filter(t => !t.auto));
+  const shown = filteredTransactions(allPrimary, dateFilter);
+  const rows = [['Date','Section','Account','Type','Amount','Notes','Also Recorded In']];
+  shown.forEach(t => {
+    rows.push([t.date, SECTION_LABELS[t.section], accountLabel(t.section,t.accountId,t.subLedger), t.type, t.amount, t.notes, siblingLabelsFor(t).join('; ')]);
+  });
+  addRowsToWorksheet(wb, rows, 'All Entries');
+  XLSX.writeFile(wb, 'Site_Ledger_All_Entries_' + (dateFilter === 'all' ? 'All_Dates' : dateFilter) + '.xlsx');
+}
+
+function exportAccountExcel(section, accountId, subLedger){
+  const wb = XLSX.utils.book_new();
+  const allTx = txFor(section, accountId, subLedger);
+  const metrics = ledgerPeriodMetrics(allTx, dateFilter);
+  const tx = metrics.visible;
+  const totals = metrics.period;
+  const closing = metrics.closing;
+  const opening = metrics.opening;
+  const title = (section === 'engineer' ? 'Engineer' : accountName(section, accountId)) + (section==='client' ? ' - ' + subLedgerLabel(subLedger) : '');
+  const rows = [
+    ['Account', title],
+    ['Period', dateFilter === 'all' ? 'All dates' : formatDisplayDate(dateFilter)],
+    ['Credit', totals.credit],
+    ['Debit', totals.debit],
+    ['Daily/period net movement', totals.balance],
+    ['Opening balance', opening],
+    ['Closing balance', closing],
+    [],
+    ['Date','Type','Amount','Notes', dateFilter === 'all' ? 'Running Balance' : 'Running Balance']
+  ];
+  let balPaise = toPaise(opening);
+  tx.forEach(t => {
+    balPaise = addPaiseSafe(balPaise, t.type === 'Credit' ? toPaise(t.amount) : -toPaise(t.amount));
+    rows.push([t.date, t.type, t.amount, t.notes, fromPaise(balPaise)]);
+  });
+  addRowsToWorksheet(wb, rows, title);
+  XLSX.writeFile(wb, safeSheetName(title).replace(/\s+/g,'_') + (dateFilter === 'all' ? '' : '_' + dateFilter) + '.xlsx');
+}
+
+function exportExcel(){
+  const wb = XLSX.utils.book_new();
+
+  // One row per real/typed transaction in the master sheet. Auto mirrors are
+  // represented by the "Also Recorded In" column instead of duplicate rows.
+  const allRows = [['Date','Section','Account','Type','Amount','Notes','Also Recorded In']];
+  sortTransactions(state.transactions.filter(t => !t.auto)).forEach(t => {
+    allRows.push([t.date, SECTION_LABELS[t.section], accountLabel(t.section,t.accountId,t.subLedger), t.type, t.amount, t.notes, siblingLabelsFor(t).join('; ')]);
+  });
+  addRowsToWorksheet(wb, allRows, 'All Entries');
+
+  const sumRows = [['Section','Account','Credit','Debit','Balance']];
+  ['labour','material','supplier'].forEach(section => {
+    accountsFor(section).forEach(a => {
+      const t = totalsFor(section, a.id, null);
+      sumRows.push([SECTION_LABELS[section], a.name, t.credit, t.debit, t.balance]);
+    });
+  });
+  accountsFor('client').forEach(c => {
+    const cs = totalsFor('client', c.id, 'client');
+    const es = totalsFor('client', c.id, 'project');
+    sumRows.push(['Client', c.name + ' (Client Selavu)', cs.credit, cs.debit, cs.balance]);
+    sumRows.push(['Client', c.name + ' (Engineer Selavu)', es.credit, es.debit, es.balance]);
+  });
+  const engT = totalsFor('engineer', null, null);
+  sumRows.push(['Engineer', 'Engineer', engT.credit, engT.debit, engT.balance]);
+  const overall = overallTotals();
+  sumRows.push(['BUSINESS TOTAL', '', overall.credit, overall.debit, overall.balance]);
+  addRowsToWorksheet(wb, sumRows, 'Summary');
+
+  const usedNames = { 'All Entries':true, 'Summary':true };
+  function addAccountSheet(section, accountId, subLedger, label){
+    const base = safeSheetName(label);
+    let finalName = base;
+    let n = 1;
+    while(usedNames[finalName]){
+      const suffix = '_' + (++n);
+      finalName = base.slice(0, 31 - suffix.length) + suffix;
+    }
+    usedNames[finalName] = true;
+    const rows = [['Date','Type','Amount','Notes','Running Balance']];
+    let balPaise = 0;
+    txFor(section, accountId, subLedger).forEach(t => {
+      balPaise = addPaiseSafe(balPaise, t.type === 'Credit' ? toPaise(t.amount) : -toPaise(t.amount));
+      rows.push([t.date, t.type, t.amount, t.notes, fromPaise(balPaise)]);
+    });
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rows), finalName);
+  }
+  ['labour','material','supplier'].forEach(section => {
+    accountsFor(section).forEach(a => addAccountSheet(section, a.id, null, SECTION_LABELS[section][0] + '-' + a.name));
+  });
+  accountsFor('client').forEach(c => {
+    addAccountSheet('client', c.id, 'client', c.name + '-Client');
+    addAccountSheet('client', c.id, 'project', c.name + '-Project');
+  });
+  addAccountSheet('engineer', null, null, 'Engineer');
+
+  XLSX.writeFile(wb, 'Site_Ledger_Export.xlsx');
+}
+
+function downloadFile(content, filename, mime){
+  const blob = new Blob([content], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = filename;
+  document.body.appendChild(a); a.click(); document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+function escapeHtml(s){
+  return String(s).replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+}
+function escapeJs(s){
+  // Values passed to inline event handlers are constrained at the data boundary
+  // by normalizeStateShape(). Keep this helper defensive as a second barrier.
+  return String(s).replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/\r/g, '\\r').replace(/\n/g, '\\n');
+}
+
+window.addEventListener('online', () => {
+  if(currentUser && db){ flushOfflinePending(currentUser.uid).catch(e => console.error(e)); }
+});
+
+/* ---------------- Boot ---------------- */
+
+if(FIREBASE_CONFIGURED){
+  auth.onAuthStateChanged(user => {
+    if(!user && stopLedgerListener){
+      stopLedgerListener();
+      stopLedgerListener = null;
+    }
+    currentUser = user;
+    if(user){
+      document.getElementById('signInGate').style.display = 'none';
+      document.getElementById('appRoot').style.display = '';
+      renderUserBadge();
+      loadState();
+    } else {
+      document.getElementById('signInGate').style.display = 'flex';
+      document.getElementById('appRoot').style.display = 'none';
+    }
+  });
+} else {
+  document.getElementById('signInGate').style.display = 'flex';
+  document.getElementById('setupNotice').style.display = 'block';
+}
+</script>
+</body>
+</html>
