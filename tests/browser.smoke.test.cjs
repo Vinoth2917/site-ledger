@@ -184,6 +184,11 @@ test('Site Ledger renders safely and remains usable across mobile, tablet and de
     render();
   });
 
+  // Changing Credit/Debit calls setEntryType(), which re-renders the form.
+  // Set the intended types before entering values so the re-render cannot clear them.
+  for (const sectionIndex of [1, 2, 3, 4]) {
+    await page.locator('.type-toggle').nth(sectionIndex).getByRole('button', { name: 'Debit' }).click();
+  }
   await page.locator('#de_date').fill('2026-12-26');
   await page.locator('#de_client_account').selectOption('client_1:project');
   await page.locator('#de_client_amount').fill('10');
@@ -194,9 +199,6 @@ test('Site Ledger renders safely and remains usable across mobile, tablet and de
   await page.locator('#de_supplier_account').selectOption('supplier_1');
   await page.locator('#de_supplier_amount').fill('10');
   await page.locator('#de_engineer_amount').fill('10');
-  for (const sectionIndex of [1, 2, 3, 4]) {
-    await page.locator('.type-toggle').nth(sectionIndex).getByRole('button', { name: 'Debit' }).click();
-  }
   await page.getByRole('button', { name: 'Save entries' }).click();
 
   const savedLedger = await page.evaluate(() => ({
