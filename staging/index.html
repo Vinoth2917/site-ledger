@@ -1350,59 +1350,99 @@ async function initializeV2Ledger(userUid,targetInput,options={}){
 }
 
 async function saveV2State(userUid,baseInput,localInput,options={}){
-  // Read the root and both user collections inside one Firestore transaction.
-  // This makes concurrent saves from different devices retry against a fresh
-  // snapshot instead of racing through separate read-then-batch-write steps.
-  return db.runTransaction(async transaction=>{
-    const rootRef=v2RootRef(userUid);
-    const rootSnap=await transaction.get(rootRef);
-    if(!rootSnap.exists || rootSnap.data()?.schemaVersion!==2 || rootSnap.data()?.migrationState!=='complete'){
+  // Firestore web transactions can read document references, not collection
+  // references. Query the two collections first, then read each returned
+  // document by its DocumentReference inside the transaction.
+  // The root revision is checked to detect any app save that lands between
+  // the collection queries and the transaction. A changed revision restarts
+  // the complete read so concurrent devices cannot silently overwrite data.
+  const rootRef=v2RootRef(userUid);
+  for(let attempt=0;attempt<5;attempt++){
+    const rootBefore=await rootRef.get({source:'server'});
+    if(!rootBefore.exists || rootBefore.data()?.schemaVersion!==2 || rootBefore.data()?.migrationState!=='complete'){
       throw new Error('The expanded ledger is not active. Finish migration before saving.');
     }
-    const [accountSnap,transactionSnap]=await Promise.all([
-      transaction.get(v2AccountsRef(userUid)),
-      transaction.get(v2TransactionsRef(userUid))
+    const beforeData=rootBefore.data()||{};
+    const [accountQuery,transactionQuery]=await Promise.all([
+      v2AccountsRef(userUid).get({source:'server'}),
+      v2TransactionsRef(userUid).get({source:'server'})
     ]);
-    const rootData=rootSnap.data()||{};
-    const remote=buildV2StateFromDocuments(
-      rootData,
-      accountSnap.docs.map(doc=>({...doc.data(),id:doc.id})),
-      transactionSnap.docs.map(doc=>({...doc.data(),id:doc.id}))
-    );
-    const base=normalizeStateShape(baseInput||remote);
-    const local=normalizeStateShape(localInput);
-    const next=options.replace?local:mergeWithRemoteForSave(base,local,remote);
-    assertV2DocumentSizes(next);
+    const accountRefs=accountQuery.docs.map(doc=>doc.ref);
+    const transactionRefs=transactionQuery.docs.map(doc=>doc.ref);
 
-    const operations=planV2WriteGroups(remote,next).flat();
-    // Keep normal saves atomic. A mass delete/restore that would exceed
-    // Firestore's transaction write ceiling must fail without partial writes.
-    if(operations.length+1>450){
-      const error=new Error('This change affects more than 449 records and was not saved. Export a backup and perform a controlled maintenance migration instead.');
-      error.code='ledger/write-limit';
+    try{
+      return await db.runTransaction(async transaction=>{
+        const rootSnap=await transaction.get(rootRef);
+        if(!rootSnap.exists || rootSnap.data()?.schemaVersion!==2 || rootSnap.data()?.migrationState!=='complete'){
+          throw new Error('The expanded ledger is not active. Finish migration before saving.');
+        }
+        const rootData=rootSnap.data()||{};
+        const versionBefore={
+          revision:Number.isSafeInteger(beforeData.revision)?beforeData.revision:null,
+          updatedAt:Number.isFinite(beforeData.updatedAt)?beforeData.updatedAt:null
+        };
+        const versionNow={
+          revision:Number.isSafeInteger(rootData.revision)?rootData.revision:null,
+          updatedAt:Number.isFinite(rootData.updatedAt)?rootData.updatedAt:null
+        };
+        if(!sameJson(versionBefore,versionNow)){
+          const retryError=new Error('The ledger changed while it was being read. Retrying with the latest data.');
+          retryError.code='ledger/retry-read';
+          throw retryError;
+        }
+
+        // Every transaction read is a DocumentReference read, and all reads
+        // finish before any writes are queued.
+        const [accountDocs,transactionDocs]=await Promise.all([
+          Promise.all(accountRefs.map(ref=>transaction.get(ref))),
+          Promise.all(transactionRefs.map(ref=>transaction.get(ref)))
+        ]);
+        const remote=buildV2StateFromDocuments(
+          rootData,
+          accountDocs.filter(snap=>snap.exists).map(snap=>({...snap.data(),id:snap.id})),
+          transactionDocs.filter(snap=>snap.exists).map(snap=>({...snap.data(),id:snap.id}))
+        );
+        const base=normalizeStateShape(baseInput||remote);
+        const local=normalizeStateShape(localInput);
+        const next=options.replace?local:mergeWithRemoteForSave(base,local,remote);
+        assertV2DocumentSizes(next);
+
+        const operations=planV2WriteGroups(remote,next).flat();
+        // Keep normal saves atomic. A mass delete/restore that would exceed
+        // Firestore's transaction write ceiling must fail without partial writes.
+        if(operations.length+1>450){
+          const error=new Error('This change affects more than 449 records and was not saved. Export a backup and perform a controlled maintenance migration instead.');
+          error.code='ledger/write-limit';
+          throw error;
+        }
+        operations.forEach(op=>{
+          const collectionRef=op.collection==='accounts'?v2AccountsRef(userUid):v2TransactionsRef(userUid);
+          const ref=collectionRef.doc(op.id);
+          if(op.type==='set') transaction.set(ref,op.data);
+          else if(op.type==='delete') transaction.delete(ref);
+        });
+        transaction.set(rootRef,{
+          schemaVersion:2,
+          migrationState:'complete',
+          profile:next.profile,
+          revision:(Number.isSafeInteger(rootData.revision)?rootData.revision:0)+1,
+          transactionCount:next.transactions.length,
+          accountCount:v2AccountDocuments(next).length,
+          updatedAt:Date.now(),
+          ledgerOrigin:rootData.ledgerOrigin || (rootData.legacyBackupPath?'legacy-migration':'fresh'),
+          ...(rootData.legacyBackupPath?{legacyBackupPath:rootData.legacyBackupPath}:{})
+        },{merge:true});
+        return next;
+      });
+    }catch(error){
+      if(error?.code==='ledger/retry-read' && attempt<4) continue;
       throw error;
     }
-    operations.forEach(op=>{
-      const collectionRef=op.collection==='accounts'?v2AccountsRef(userUid):v2TransactionsRef(userUid);
-      const ref=collectionRef.doc(op.id);
-      if(op.type==='set') transaction.set(ref,op.data);
-      else if(op.type==='delete') transaction.delete(ref);
-    });
-    transaction.set(rootRef,{
-      schemaVersion:2,
-      migrationState:'complete',
-      profile:next.profile,
-      revision:(Number.isSafeInteger(rootData.revision)?rootData.revision:0)+1,
-      transactionCount:next.transactions.length,
-      accountCount:v2AccountDocuments(next).length,
-      updatedAt:Date.now(),
-      ledgerOrigin:rootData.ledgerOrigin || (rootData.legacyBackupPath?'legacy-migration':'fresh'),
-      ...(rootData.legacyBackupPath?{legacyBackupPath:rootData.legacyBackupPath}:{})
-    },{merge:true});
-    return next;
-  });
+  }
+  const retryLimitError=new Error('The ledger is changing on another device. Please wait a moment and try saving again.');
+  retryLimitError.code='aborted';
+  throw retryLimitError;
 }
-
 function attachV2Listeners(userUid){
   stopAllLedgerListeners();
   let rootSnap=null, accountSnap=null, transactionSnap=null;
