@@ -853,13 +853,18 @@ test('generated Daily Entry combinations save every selected section and mirror 
       assert.equal(primary.every(tx => tx.type === type && tx.date === '2026-12-26' && tx.amount === 100), true);
       assert.equal(new Set(saved.map(tx => tx.id)).size, saved.length, 'transaction IDs must be unique');
       assert.equal(new Set(saved.map(tx => tx.linkGroupId)).size, selected.length, 'each entry gets its own link group');
-      const expectedMirrors =
+      const expectedEngineerMirrors =
         (selected.includes('labour') ? 1 : 0) +
         (selected.includes('material') ? 1 : 0) +
         (selected.includes('supplier') ? 1 : 0);
-      assert.equal(mirrors.length, expectedMirrors, 'labour/material/supplier each create one Engineer mirror');
+      const expectedClientMirrors = selected.includes('client')
+        ? ['labour', 'material', 'supplier'].filter(section => selected.includes(section)).length
+        : 0;
+      assert.equal(mirrors.filter(tx => tx.section === 'engineer').length, expectedEngineerMirrors);
+      assert.equal(mirrors.filter(tx => tx.section === 'client').length, expectedClientMirrors);
+      assert.equal(mirrors.length, expectedEngineerMirrors + expectedClientMirrors);
       assert.equal(saved.filter(tx => tx.section === 'engineer' && !tx.auto).length, selected.includes('engineer') ? 1 : 0);
-      assert.equal(saved.filter(tx => tx.section === 'client' && tx.subLedger === 'project' && tx.auto).length, 0);
+      assert.equal(saved.filter(tx => tx.section === 'client' && tx.subLedger === 'project' && tx.auto).length, expectedClientMirrors);
       const totals = app.overallTotals();
       assert.equal(totals[type.toLowerCase()], selected.length * 100);
       assert.equal(totals[type === 'Credit' ? 'debit' : 'credit'], 0);
