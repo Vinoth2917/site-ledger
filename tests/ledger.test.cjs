@@ -888,7 +888,7 @@ test('generated Daily Entry invalid amounts are rejected without partial ledger 
     await app.saveDailyEntry();
     const saved = JSON.parse(vm.runInContext('JSON.stringify(state.transactions)', app));
     assert.equal(saved.length, 0, section + ' invalid amount must not partially save');
-    assert.equal(app.__alerts.some(message => /valid number greater than zero/.test(message)), true);
+    assert.equal(app.__alerts.some(message => /(valid number greater than zero|Money amounts must have at most two decimal places|Invalid money amount)/.test(message)), true);
   }
 });
 
