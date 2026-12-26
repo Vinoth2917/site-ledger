@@ -1396,7 +1396,8 @@ async function saveV2State(userUid,baseInput,localInput,options={}){
       transactionCount:next.transactions.length,
       accountCount:v2AccountDocuments(next).length,
       updatedAt:Date.now(),
-      legacyBackupPath:'siteLedgers/'+userUid
+      ledgerOrigin:rootData.ledgerOrigin || (rootData.legacyBackupPath?'legacy-migration':'fresh'),
+      ...(rootData.legacyBackupPath?{legacyBackupPath:rootData.legacyBackupPath}:{})
     },{merge:true});
     return next;
   });
