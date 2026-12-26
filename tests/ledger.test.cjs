@@ -569,6 +569,31 @@ test('Firestore migration copies, verifies and preserves the original legacy doc
   assert.equal(database.read('siteLedgerV2/' + uid).transactionCount, legacy.transactions.length);
 });
 
+test('fresh V2 initialization is not labelled as a legacy migration', async () => {
+  const app = loadApplication();
+  const database = new FakeFirestore();
+  const uid = 'fresh_ledger_user';
+  const fresh = {
+    accounts: app.defaultAccounts(),
+    transactions: [],
+    profile: { name: '', business: '', phone: '', address: '' }
+  };
+  installFakeDatabase(app, database);
+
+  const initialized = await app.initializeV2Ledger(uid, fresh, { origin: 'fresh' });
+  const root = database.read('siteLedgerV2/' + uid);
+  const active = await app.readV2State(uid, 'server');
+
+  assert.equal(root.migrationState, 'complete');
+  assert.equal(root.ledgerOrigin, 'fresh');
+  assert.equal(Object.hasOwn(root, 'legacyBackupPath'), false);
+  assert.equal(root.accountCount, app.v2AccountDocuments(fresh).length);
+  assert.equal(root.transactionCount, 0);
+  assert.equal(app.ledgerStatesEquivalent(fresh, initialized), true);
+  assert.equal(app.ledgerStatesEquivalent(fresh, active.state), true);
+  assert.equal(database.read('siteLedgers/' + uid), undefined);
+});
+
 test('an interrupted migration resumes without modifying the legacy backup', async () => {
   const app = loadApplication();
   const database = new FakeFirestore();
