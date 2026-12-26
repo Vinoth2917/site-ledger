@@ -1299,7 +1299,8 @@ function assertV2DocumentSizes(input){
   return true;
 }
 
-async function initializeV2Ledger(userUid,targetInput){
+async function initializeV2Ledger(userUid,targetInput,options={}){
+  const ledgerOrigin=options.origin || 'legacy-migration';
   const target=normalizeStateShape(targetInput);
   assertV2DocumentSizes(target);
   const rootRef=v2RootRef(userUid);
@@ -1311,9 +1312,10 @@ async function initializeV2Ledger(userUid,targetInput){
   await rootRef.set({
     schemaVersion:2,
     migrationState:'copying',
+    ledgerOrigin,
     profile:target.profile,
     migrationStartedAt:Date.now(),
-    legacyBackupPath:'siteLedgers/'+userUid
+    ...(ledgerOrigin==='legacy-migration'?{legacyBackupPath:'siteLedgers/'+userUid}:{})
   },{merge:true});
 
   const [accountSnap,transactionSnap]=await Promise.all([
@@ -1331,12 +1333,13 @@ async function initializeV2Ledger(userUid,targetInput){
   await rootRef.set({
     schemaVersion:2,
     migrationState:'complete',
+    ledgerOrigin,
     profile:target.profile,
     transactionCount:target.transactions.length,
     accountCount:v2AccountDocuments(target).length,
     migratedAt:Date.now(),
     updatedAt:Date.now(),
-    legacyBackupPath:'siteLedgers/'+userUid
+    ...(ledgerOrigin==='legacy-migration'?{legacyBackupPath:'siteLedgers/'+userUid}:{})
   },{merge:true});
 
   const active=await readV2State(userUid,'server');
@@ -1481,17 +1484,17 @@ async function flushOfflinePending(userUid){
       await v2RootRef(userUid).set({
         schemaVersion:2,
         migrationState:'copying',
-        migrationStartedAt:existingRoot.migrationStartedAt || Date.now(),
-        legacyBackupPath:'siteLedgers/'+userUid
+        ledgerOrigin:'pending-source-check',
+        migrationStartedAt:existingRoot.migrationStartedAt || Date.now()
       },{merge:true});
 
       const legacySnap=await db.collection('siteLedgers').doc(userUid).get({source:'server'});
       if(legacySnap.exists){
         const remote=normalizeStateShape(legacySnap.data());
         const merged=pending.mode==='replace'?local:mergeWithRemoteForSave(base,local,remote);
-        result=await initializeV2Ledger(userUid,merged);
+        result=await initializeV2Ledger(userUid,merged,{origin:'legacy-migration'});
       }else{
-        result=await initializeV2Ledger(userUid,local);
+        result=await initializeV2Ledger(userUid,local,{origin:'fresh'});
       }
     }
     clearOfflinePending(userUid);
@@ -1573,7 +1576,7 @@ function loadState(){
     }
 
     const fresh={accounts:defaultAccounts(),transactions:[],profile:defaultProfile()};
-    const created=await initializeV2Ledger(userUid,fresh);
+    const created=await initializeV2Ledger(userUid,fresh,{origin:'fresh'});
     storageMode='v2';
     state=cloneState(created);
     lastSyncedState=cloneState(created);
@@ -1618,8 +1621,8 @@ async function beginLedgerMigration(){
       await v2RootRef(userUid).set({
         schemaVersion:2,
         migrationState:'copying',
-        migrationStartedAt:existingV2?.rootData?.migrationStartedAt || Date.now(),
-        legacyBackupPath:'siteLedgers/'+userUid
+        ledgerOrigin:'pending-source-check',
+        migrationStartedAt:existingV2?.rootData?.migrationStartedAt || Date.now()
       },{merge:true});
     }
 
@@ -1642,7 +1645,7 @@ async function beginLedgerMigration(){
       return;
     }
 
-    const migrated=await initializeV2Ledger(userUid,sourceState);
+    const migrated=await initializeV2Ledger(userUid,sourceState,{origin:'legacy-migration'});
     state=cloneState(migrated);
     lastSyncedState=cloneState(migrated);
     storageMode='v2';
