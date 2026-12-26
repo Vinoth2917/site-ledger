@@ -792,3 +792,109 @@ test('V2 save refuses oversized write sets before committing any partial changes
   assert.equal(database.transactionCommitCount, 0);
   assert.equal((await app.readV2State(uid, 'server')).state.transactions.length, 0);
 });
+
+
+function prepareDailyEntry(app, selectedSections, type) {
+  const values = {
+    de_date: '2026-12-26',
+    de_client_account: selectedSections.includes('client') ? 'client_1:project' : '',
+    de_client_amount: selectedSections.includes('client') ? '100.00' : '',
+    de_client_notes: 'generated client case',
+    de_labour_account: selectedSections.includes('labour') ? 'labour_1' : '',
+    de_labour_amount: selectedSections.includes('labour') ? '100.00' : '',
+    de_labour_notes: 'generated labour case',
+    de_material_account: selectedSections.includes('material') ? 'material_1' : '',
+    de_material_amount: selectedSections.includes('material') ? '100.00' : '',
+    de_material_notes: 'generated material case',
+    de_material_link_supplier: '',
+    de_supplier_account: selectedSections.includes('supplier') ? 'supplier_1' : '',
+    de_supplier_amount: selectedSections.includes('supplier') ? '100.00' : '',
+    de_supplier_notes: 'generated supplier case',
+    de_engineer_amount: selectedSections.includes('engineer') ? '100.00' : '',
+    de_engineer_notes: 'generated engineer case',
+    saveEntriesBtn: ''
+  };
+  for (const [id, value] of Object.entries(values)) {
+    app.document.getElementById(id).value = value;
+  }
+  app.alert = message => { app.__alerts.push(String(message)); };
+  app.__alerts = [];
+  vm.runInContext(`
+    state = {
+      accounts: {
+        labour: [{id:'labour_1',name:'Mason'}],
+        material: [{id:'material_1',name:'Cement'}],
+        supplier: [{id:'supplier_1',name:'Supplier One'}],
+        client: [{id:'client_1',name:'Client One'}]
+      },
+      profile: {name:'',business:'',phone:'',address:''},
+      transactions: []
+    };
+    pendingClientType = pendingLabourType = pendingMaterialType =
+      pendingSupplierType = pendingEngineerType = ${JSON.stringify(type)};
+    render = () => {};
+    saveState = async () => true;
+  `, app);
+}
+
+test('generated Daily Entry combinations save every selected section and mirror linked costs exactly once', async () => {
+  const sections = ['client', 'labour', 'material', 'supplier', 'engineer'];
+  let combinations = 0;
+  for (let mask = 1; mask < (1 << sections.length); mask++) {
+    const selected = sections.filter((section, index) => mask & (1 << index));
+    for (const type of ['Credit', 'Debit']) {
+      const app = loadApplication('staging/index.html');
+      prepareDailyEntry(app, selected, type);
+      await app.saveDailyEntry();
+      const saved = JSON.parse(vm.runInContext('JSON.stringify(state.transactions)', app));
+      const primary = saved.filter(tx => !tx.auto);
+      const mirrors = saved.filter(tx => tx.auto);
+      assert.equal(primary.length, selected.length, 'one primary per selected section: ' + selected.join(','));
+      assert.equal(primary.every(tx => tx.type === type && tx.date === '2026-12-26' && tx.amount === 100), true);
+      assert.equal(new Set(saved.map(tx => tx.id)).size, saved.length, 'transaction IDs must be unique');
+      assert.equal(new Set(saved.map(tx => tx.linkGroupId)).size, selected.length, 'each entry gets its own link group');
+      const expectedMirrors =
+        (selected.includes('labour') ? 1 : 0) +
+        (selected.includes('material') ? 1 : 0) +
+        (selected.includes('supplier') ? 1 : 0);
+      assert.equal(mirrors.length, expectedMirrors, 'labour/material/supplier each create one Engineer mirror');
+      assert.equal(saved.filter(tx => tx.section === 'engineer' && !tx.auto).length, selected.includes('engineer') ? 1 : 0);
+      assert.equal(saved.filter(tx => tx.section === 'client' && tx.subLedger === 'project' && tx.auto).length, 0);
+      const totals = app.overallTotals();
+      assert.equal(totals[type.toLowerCase()], selected.length * 100);
+      assert.equal(totals[type === 'Credit' ? 'debit' : 'credit'], 0);
+      assert.equal(totals.balance, type === 'Credit' ? selected.length * 100 : -selected.length * 100);
+      assert.equal(app.__alerts.some(message => /saved/.test(message)), true);
+      combinations++;
+    }
+  }
+  assert.equal(combinations, 62);
+});
+
+test('generated Daily Entry invalid amounts are rejected without partial ledger mutation', async () => {
+  for (const [section, amount] of [
+    ['client', '0'], ['labour', '-5'], ['material', '1.239'],
+    ['supplier', 'not-a-number'], ['engineer', 'Infinity']
+  ]) {
+    const app = loadApplication('staging/index.html');
+    prepareDailyEntry(app, [section], 'Debit');
+    const inputId = 'de_' + section + '_amount';
+    app.document.getElementById(inputId).value = amount;
+    await app.saveDailyEntry();
+    const saved = JSON.parse(vm.runInContext('JSON.stringify(state.transactions)', app));
+    assert.equal(saved.length, 0, section + ' invalid amount must not partially save');
+    assert.equal(app.__alerts.some(message => /valid number greater than zero/.test(message)), true);
+  }
+});
+
+test('generated Daily Entry missing-account checks reject all four account-backed sections', async () => {
+  for (const section of ['client', 'labour', 'material', 'supplier']) {
+    const app = loadApplication('staging/index.html');
+    prepareDailyEntry(app, [section], 'Debit');
+    app.document.getElementById('de_' + section + '_account').value = '';
+    await app.saveDailyEntry();
+    const saved = JSON.parse(vm.runInContext('JSON.stringify(state.transactions)', app));
+    assert.equal(saved.length, 0, section + ' missing account must block the entire save');
+    assert.equal(app.__alerts.some(message => new RegExp('Select a ' + section + ' account').test(message)), true);
+  }
+});
