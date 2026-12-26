@@ -4,8 +4,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
-function loadApplication() {
-  const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+function loadApplication(file = 'index.html') {
+  const html = fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
   const match = html.match(/<script>([\s\S]*?)<\/script>/i);
   assert.ok(match, 'application script must exist');
 
@@ -570,7 +570,7 @@ test('Firestore migration copies, verifies and preserves the original legacy doc
 });
 
 test('fresh V2 initialization is not labelled as a legacy migration', async () => {
-  const app = loadApplication();
+  const app = loadApplication('staging/index.html');
   const database = new FakeFirestore();
   const uid = 'fresh_ledger_user';
   const fresh = {
