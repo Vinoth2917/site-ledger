@@ -178,7 +178,8 @@ test('Site Ledger renders safely and remains usable across mobile, tablet and de
     pendingSupplierType = 'Credit';
     pendingEngineerType = 'Credit';
     saveState = async () => true;
-    window.alert = () => {};
+    window.__alerts = [];
+    window.alert = message => window.__alerts.push(String(message));
     window.confirm = () => true;
     render();
   });
@@ -200,9 +201,10 @@ test('Site Ledger renders safely and remains usable across mobile, tablet and de
 
   const savedLedger = await page.evaluate(() => ({
     transactions: state.transactions,
-    totals: overallTotals()
+    totals: overallTotals(),
+    alerts: window.__alerts
   }));
-  assert.equal(savedLedger.transactions.filter(tx => !tx.auto).length, 5);
+  assert.equal(savedLedger.transactions.filter(tx => !tx.auto).length, 5, JSON.stringify(savedLedger));
   assert.equal(savedLedger.transactions.filter(tx => tx.auto).length, 6);
   assert.equal(savedLedger.totals.credit, 10);
   assert.equal(savedLedger.totals.debit, 40);
