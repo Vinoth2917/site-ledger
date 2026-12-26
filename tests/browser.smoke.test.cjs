@@ -153,6 +153,77 @@ test('Site Ledger renders safely and remains usable across mobile, tablet and de
   await page.getByText('Database migration required', { exact: true }).waitFor();
   assert.ok((await page.locator('#mainContent').innerText()).includes('My Profile'));
 
+
+  // Move the already-booted page into a disposable in-memory V2 ledger.
+  // This exercises the real Daily Entry DOM and handlers without Firebase writes.
+  await page.evaluate(() => {
+    state = {
+      accounts: {
+        labour: [{ id: 'labour_1', name: 'Mason' }],
+        material: [{ id: 'material_1', name: 'Cement' }],
+        supplier: [{ id: 'supplier_1', name: 'Supplier One' }],
+        client: [{ id: 'client_1', name: 'Client One' }]
+      },
+      profile: { name: 'UI Tester', business: 'Test Firm', phone: '', address: '' },
+      transactions: []
+    };
+    loaded = true;
+    storageMode = 'v2';
+    dataIntegrityBlocked = false;
+    activeView = 'entry';
+    dateFilter = '2026-12-26';
+    pendingClientType = 'Credit';
+    pendingLabourType = 'Credit';
+    pendingMaterialType = 'Credit';
+    pendingSupplierType = 'Credit';
+    pendingEngineerType = 'Credit';
+    saveState = async () => true;
+    window.alert = () => {};
+    window.confirm = () => true;
+    render();
+  });
+
+  await page.locator('#de_date').fill('2026-12-26');
+  await page.locator('#de_client_account').selectOption('client_1:project');
+  await page.locator('#de_client_amount').fill('10');
+  await page.locator('#de_labour_account').selectOption('labour_1');
+  await page.locator('#de_labour_amount').fill('10');
+  await page.locator('#de_material_account').selectOption('material_1');
+  await page.locator('#de_material_amount').fill('10');
+  await page.locator('#de_supplier_account').selectOption('supplier_1');
+  await page.locator('#de_supplier_amount').fill('10');
+  await page.locator('#de_engineer_amount').fill('10');
+  for (const sectionIndex of [1, 2, 3, 4]) {
+    await page.locator('.type-toggle').nth(sectionIndex).getByRole('button', { name: 'Debit' }).click();
+  }
+  await page.getByRole('button', { name: 'Save entries' }).click();
+
+  const savedLedger = await page.evaluate(() => ({
+    transactions: state.transactions,
+    totals: overallTotals()
+  }));
+  assert.equal(savedLedger.transactions.filter(tx => !tx.auto).length, 5);
+  assert.equal(savedLedger.transactions.filter(tx => tx.auto).length, 6);
+  assert.equal(savedLedger.totals.credit, 10);
+  assert.equal(savedLedger.totals.debit, 40);
+  assert.equal(savedLedger.totals.balance, -30);
+
+  // Deleting a linked primary through the rendered All Entries table must
+  // remove its Engineer and client-project mirrors as one linked group.
+  await page.evaluate(() => goTo('all'));
+  const labourRow = page.locator('tr').filter({ hasText: 'Mason' }).first();
+  await labourRow.locator('.del-btn').click();
+  const afterDelete = await page.evaluate(() => ({
+    transactions: state.transactions,
+    totals: overallTotals()
+  }));
+  assert.equal(afterDelete.transactions.some(tx => tx.section === 'labour'), false);
+  assert.equal(afterDelete.transactions.some(tx => tx.auto && tx.section === 'engineer' && tx.notes.includes('Labour:')), false);
+  assert.equal(afterDelete.transactions.filter(tx => !tx.auto).length, 4);
+  assert.equal(afterDelete.totals.credit, 10);
+  assert.equal(afterDelete.totals.debit, 30);
+  assert.equal(afterDelete.totals.balance, -20);
+
   assert.deepEqual(pageErrors, [], 'the browser must not report uncaught application errors');
   await page.close();
 });
